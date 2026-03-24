@@ -575,6 +575,15 @@
         "trigger": "escape_success===true AND amnesia===false",
         "priority": 3,
         "description": "逃脱结局：根据各维度细化，最终输出类似于后日谈的结局",
+        "validation": {
+          "require_ai_request": true,
+          "required_flags": [
+            "ritual_destroyed"
+          ],
+          "required_current_locations": [
+            "ritual_chamber"
+          ]
+        },
         "hardcoded_text": "随着符咒地毯被火焰吞噬，整栋房子开始剧烈颤动。地下室的墙壁出现了裂缝，灰尘从天花板上簌簌落下。那股一直压迫着你的无形力量正在消散——仪式被破坏了。你感觉到周围的空间在松动，像是某种束缚被解除了。"
       },
       "getlost": {
