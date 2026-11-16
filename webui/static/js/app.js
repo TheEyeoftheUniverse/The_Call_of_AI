@@ -262,13 +262,14 @@ function renderModuleCards() {
             && Number(currentSaveSummary.module_index) === index
             && !currentSaveSummary.game_over
         );
+        const canResume = hasResume && currentSaveSummary.resumable !== false;
         const card = document.createElement("div");
         card.className = `module-card${hasResume ? " module-card--has-save" : ""}`;
 
         const saveMeta = hasResume
             ? `
                 <div class="module-card-save">
-                    <div class="module-card-save-title">检测到中断存档</div>
+                    <div class="module-card-save-title">${canResume ? "检测到中断存档" : escapeHtml(currentSaveSummary.unresumable_reason || "存档无法继续")}</div>
                     <div class="module-card-save-meta">
                         第 ${Number(currentSaveSummary.round_count || 0)} 回合 · ${escapeHtml(currentSaveSummary.current_location_name || currentSaveSummary.current_location || "未知地点")}
                     </div>
@@ -283,7 +284,7 @@ function renderModuleCards() {
             <div class="module-card-desc">${escapeHtml(mod.description)}</div>
             ${saveMeta}
             <div class="module-card-actions">
-                ${hasResume ? `<button class="module-card-btn module-card-btn--primary" type="button" data-role="resume" data-index="${index}">继续存档</button>` : ""}
+                ${hasResume ? `<button class="module-card-btn module-card-btn--primary" type="button" data-role="resume" data-index="${index}"${canResume ? "" : " disabled"}>继续存档</button>` : ""}
                 <button class="module-card-btn${hasResume ? " module-card-btn--secondary" : " module-card-btn--primary"}" type="button" data-role="start" data-index="${index}">
                     ${hasResume ? "开始新游戏" : "开始游戏"}
                 </button>
@@ -295,7 +296,7 @@ function renderModuleCards() {
             startBtn.addEventListener("click", () => startGame(index));
         }
         const resumeBtn = card.querySelector('[data-role="resume"]');
-        if (resumeBtn) {
+        if (resumeBtn && canResume) {
             resumeBtn.addEventListener("click", () => resumeGame());
         }
         list.appendChild(card);
@@ -311,7 +312,7 @@ function renderModuleCards() {
 async function startGame(moduleIndex, forceNew = false) {
     let data = null;
 
-    if (currentSaveSummary && !forceNew) {
+    if (currentSaveSummary && currentSaveSummary.resumable !== false && !forceNew) {
         const confirmed = confirm("检测到未完成的断点存档。开始新游戏会覆盖当前断点，是否继续？");
         if (!confirmed) return;
         forceNew = true;
@@ -364,6 +365,7 @@ async function startGame(moduleIndex, forceNew = false) {
         }
 
         currentSaveSummary = null;
+        _lastEndingDisplay = {};
         if (data.game_state) {
             updatePlayerStatus(data.game_state);
         }
@@ -1519,19 +1521,17 @@ function updatePlayerStatus(state) {
     const player = state.player || {};
     const world = state.world_state || {};
 
-    // SAN — 优先读 player.san_max（自定义卡注入），缺省 fallback 99
-    const san = Number(player.san) || 0;
-    const sanMax = Number(player.san_max) || 99;
-    const sanPct = Math.max(0, Math.min(100, (san / Math.max(1, sanMax)) * 100));
+    const san = player.san;
+    const sanMax = player.san_max;
+    const sanPct = san == null || sanMax == null ? 0 : Math.max(0, Math.min(100, (san / Math.max(1, sanMax)) * 100));
     document.getElementById("san-bar").style.width = sanPct + "%";
-    document.getElementById("san-value").textContent = `${san}/${sanMax}`;
+    document.getElementById("san-value").textContent = san == null || sanMax == null ? "--" : `${san}/${sanMax}`;
 
-    // HP — 优先读 player.hp_max，缺省 12
-    const hp = Number(player.hp) || 0;
-    const hpMax = Number(player.hp_max) || 12;
-    const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, hpMax)) * 100));
+    const hp = player.hp;
+    const hpMax = player.hp_max;
+    const hpPct = hp == null || hpMax == null ? 0 : Math.max(0, Math.min(100, (hp / Math.max(1, hpMax)) * 100));
     document.getElementById("hp-bar").style.width = hpPct + "%";
-    document.getElementById("hp-value").textContent = `${hp}/${hpMax}`;
+    document.getElementById("hp-value").textContent = hp == null || hpMax == null ? "--" : `${hp}/${hpMax}`;
 
     // MP — 来自卡的 mp_max；fallback 时显示 0/0
     const mp = Number(player.mp) || 0;
@@ -1847,8 +1847,8 @@ function formatSaveTime(value) {
 }
 
 function renderWhitelistedInlineHtml(text) {
-    const escaped = escapeHtml(text);
-    return escaped.replace(
+    const safeHtml = escapeHtml(text);
+    return safeHtml.replace(
         /&lt;(\/?)(b|strong|i|em|s|del)&gt;/gi,
         (_, closingSlash, tagName) => `<${closingSlash}${String(tagName || "").toLowerCase()}>`
     );
@@ -2156,15 +2156,8 @@ function cancelMoveSelection() {
 
 // ─── 结局阶段处理 ───
 
-const ENDING_NAMES = {
-    insane: "疯狂结局",
-    escaped: "逃脱结局",
-    getlost: "迷失结局",
-    amnesia: "失忆结局",
-};
-
-function getEndingDisplayName(endingId) {
-    return ENDING_NAMES[endingId] || "结局";
+function getEndingDisplayName() {
+    return _lastEndingDisplay.display_name || "结局";
 }
 
 let _lastEndingDisplay = {};
@@ -2195,7 +2188,7 @@ function handleEndingPhase(phase, gameOver, endingId, endingDisplay) {
 function showEndingIndicator(endingId) {
     const indicator = document.getElementById("ending-indicator");
     const indicatorText = document.getElementById("ending-indicator-text");
-    const endingName = (_lastEndingDisplay && _lastEndingDisplay.display_name) || ENDING_NAMES[endingId] || "结局";
+    const endingName = getEndingDisplayName();
     indicatorText.textContent = `即将进入：${endingName}`;
     indicator.classList.remove("hidden");
 
@@ -2248,7 +2241,7 @@ function showEndingOverlay(endingId) {
     const overlay = document.getElementById("ending-overlay");
     const title = document.getElementById("ending-overlay-title");
     const desc = document.getElementById("ending-overlay-desc");
-    const endingName = (_lastEndingDisplay && _lastEndingDisplay.display_name) || ENDING_NAMES[endingId] || "结局";
+    const endingName = getEndingDisplayName();
     const overlayText = (_lastEndingDisplay && _lastEndingDisplay.overlay_text) || "你的冒险到此结束了。";
 
     title.textContent = endingName;

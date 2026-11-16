@@ -1,0 +1,316 @@
+{
+  "lock_version": 1,
+  "core": {
+    "AGENTS.md": "ca65a593eeb416f79d0d15a0cb69bd70bae7d43131e71a0e19f3091dc98c08c9",
+    "ai_layers/__init__.py": "7ec62f668233769fe28132bf1d816c884a50046590680b4b21430fa1ccb84d4f",
+    "ai_layers/narrative_ai.py": "6bc25e2d0cb3a78be9890d0d79ca15e7a780d2118fc027203addcb3039386cb7",
+    "ai_layers/provider_failover.py": "8c25ad8611ee1c2650a21b3ff6a936ccd311da3715d5264892f3781698e1497a",
+    "ai_layers/provider_resolver.py": "1d587c9a9cb479ae717f108b946f5739b7d6916a312c9f69c68dbcd91aa29939",
+    "ai_layers/rhythm_ai.py": "dc537563dbc64d3fa326384ddebb9eea0ca2063f077515d3f897675e815ca28d",
+    "ai_layers/rule_ai.py": "40d487df922d3a17889a8d216c2b7df7f128b5b4d459e7cead7cf1bda7e61b38",
+    "ai_layers/story_ai.py": "c7d41eaf3c494fde9772433b59572125d25d91034890ec5fa983ddbaf8567a68",
+    "ai_layers/usage_metrics.py": "991f90e7d71018fd0ace555b6993343059598a367e2b5f303860f594b61ff8c7",
+    "game_state/__init__.py": "71190a66b20f4ab84b600e0a6769c73fb65ba8d9fa757f41f4a05cc374a483be",
+    "game_state/builtin/CATALOG.md": "377c1cda9ffe264e06c0ae02c8995b965adbac360185eb2021081dcdc18e4767",
+    "game_state/builtin/__init__.py": "e383ec6758f0b39333be9ce5b982b3b2d3d15fd8fc302bd66ba94fdbc3f87540",
+    "game_state/builtin/conditions.py": "907fbe8c5d49bfda1bf20e63a2a684b8189c40f8f4285cf1ddf2fe2ffc10d30e",
+    "game_state/builtin/effects.py": "0a8493d0821e7e7464fe7141e22ca335e2e19a11e730d9af8bea96f1e09b4240",
+    "game_state/builtin/hunter.py": "c02b978b49cf6482a134c3dd42b51ca10f7023d2f574b6f70cb33713e9979651",
+    "game_state/builtin/values.py": "32f6bb07e80ff7b127b36a4b300d53356165c82c61556da4b8d33fce88c23e23",
+    "game_state/character_card.py": "a3ee9f6bfe6615db768d7f974acdf5853952323872d0387b0bd7e96fcf289767",
+    "game_state/coc_rules.py": "b3191d3028de9d9b5db227b8515c9110f5c6a663c3f185f6493a057300f093ed",
+    "game_state/conditions.py": "d5b38e71b5d5ce318896de9b2bb49b4950704df710515a06493712677024f825",
+    "game_state/effects.py": "8707c99af30527237e2dfebeedb69977f779f5ecae456e5eec41f30718dfb1bb",
+    "game_state/location_context.py": "ab3f586552e6368d614d0c93c33a12793aa888047d9765372c0cc6819172a443",
+    "game_state/module_loader.py": "d5a6a80ea22e4c677645af0b0fcb325e1254354ab8b1c2b3268334d3807d09ed",
+    "game_state/placeholder_resolver.py": "0732f850d50388d5bda91928e7ef4e850c0dbb2fcf6453d1dc14dbd4d1703ade",
+    "game_state/pursuit.py": "9478d063e8f1e6e91c8ee07549552629f9acb81ee9f6cd70f5cf5acb50970c9a",
+    "game_state/registry.py": "b00a8a9ee19b7141679fc643ac570bbdee1ed379507bb2fee37189ad3c1cadc4",
+    "game_state/save_store.py": "0510c8ab45c2ef94ca55eb5368dec38d104358adf63c36e8e78973ccd1d9e072",
+    "game_state/session_manager.py": "9ecb24ae534669e9fe0d9669d534956f633cf56c59fcde1f47ba0163b4b44d74",
+    "game_state/texts.py": "9d0ecb2f5169a578f4237571c04e8b595a8050ecdb98e455c16aa4a96ce779d0",
+    "main.py": "f6e7b81832c1c85b46d65119f8710346cd92c20437716baad2e30e9b9c72ee97",
+    "tools/check_engine.py": "d8e37614c02b83802f330c731b81562e255949e16deb5f9e4c1d00a1ea3b324c",
+    "tools/smoke/harness.py": "c9ece0d15ba389f041de337f4c0fea6b301e1bf63c191217bd9b14036e892b77",
+    "tools/smoke/run_smoke.py": "1b99baa478080279ca891fde8f8641ea4e1526ff9a4401167b67b482975842ad",
+    "tools/validate_modules.py": "040945ac23c3d41b99fd8324a38ef704b08866d432248195c15fcee98ddba88b",
+    "webui/server.py": "cbbb239b36d8fedc902f4607961be1e009a964f6e64c33ea03afca1a1695dd36"
+  },
+  "extensions": {
+    "extensions/README.md": "9722764d23b24ce6c98d739668b214437151bd985954d840ec20941207ec5ffe",
+    "extensions/tide/__init__.py": "e2dcf60d253e5e35da9ddfcb236b63c9f2c6d27843177a92f5a385fa7f13c939",
+    "extensions/tide/manifest.json": "66523fffedbbcc35a6bd4b7a3509d8d07f974aea3f9bc8fe43e0f6706a8ced50"
+  },
+  "extension_namespaces": [
+    "tide"
+  ],
+  "catalog_baseline": [
+    {
+      "category": "condition",
+      "name": "all",
+      "signature": "(args, ctx)",
+      "schema": "list",
+      "doc": "全部子条件成立；空列表恒真"
+    },
+    {
+      "category": "condition",
+      "name": "any",
+      "signature": "(args, ctx)",
+      "schema": "list",
+      "doc": "任一子条件成立；空列表恒假"
+    },
+    {
+      "category": "condition",
+      "name": "not",
+      "signature": "(args, ctx)",
+      "schema": "condition",
+      "doc": "子条件取反"
+    },
+    {
+      "category": "condition",
+      "name": "flag",
+      "signature": "(args, ctx)",
+      "schema": {
+        "name": "flag",
+        "value": "any?"
+      },
+      "doc": "flag 为真；给出 value 时要求相等"
+    },
+    {
+      "category": "condition",
+      "name": "has_item",
+      "signature": "(args, ctx)",
+      "schema": {
+        "name": "item"
+      },
+      "doc": "背包中有该物品（列表为任一）"
+    },
+    {
+      "category": "condition",
+      "name": "has_clue",
+      "signature": "(args, ctx)",
+      "schema": {
+        "name": "clue"
+      },
+      "doc": "已获得该线索（列表为任一）"
+    },
+    {
+      "category": "condition",
+      "name": "token",
+      "signature": "(args, ctx)",
+      "schema": {
+        "name": "token"
+      },
+      "doc": "物品、线索、flag 任一满足（列表为任一）"
+    },
+    {
+      "category": "condition",
+      "name": "at_location",
+      "signature": "(args, ctx)",
+      "schema": {
+        "location": "location"
+      },
+      "doc": "玩家位于该地点（列表为任一）"
+    },
+    {
+      "category": "condition",
+      "name": "visited",
+      "signature": "(args, ctx)",
+      "schema": {
+        "location": "location"
+      },
+      "doc": "玩家到过该地点（列表为任一）"
+    },
+    {
+      "category": "condition",
+      "name": "round_gte",
+      "signature": "(args, ctx)",
+      "schema": {
+        "value": "int"
+      },
+      "doc": "当前回合数 >= value"
+    },
+    {
+      "category": "condition",
+      "name": "stat",
+      "signature": "(args, ctx)",
+      "schema": {
+        "path": "str?",
+        "source": "dict?",
+        "op": "str?",
+        "value": "any?"
+      },
+      "doc": "state 中 path 处的值或 source 数值来源与 value 比较；无 value 时取真值"
+    },
+    {
+      "category": "condition",
+      "name": "npc",
+      "signature": "(args, ctx)",
+      "schema": {
+        "id": "entity",
+        "field": "str",
+        "op": "str?",
+        "value": "any?"
+      },
+      "doc": "实体运行时状态 world_state.npcs[id] 中 field 处的值比较"
+    },
+    {
+      "category": "condition",
+      "name": "npc_with_player",
+      "signature": "(args, ctx)",
+      "schema": {
+        "id": "entity"
+      },
+      "doc": "实体与玩家位于同一地点"
+    },
+    {
+      "category": "condition",
+      "name": "entity_state",
+      "signature": "(args, ctx)",
+      "schema": {
+        "entity": "threat",
+        "status": "any?",
+        "location": "location?"
+      },
+      "doc": "追猎实体状态（chase_state.status）与所在地点匹配"
+    },
+    {
+      "category": "condition",
+      "name": "entity_active",
+      "signature": "(args, ctx)",
+      "schema": {
+        "entity": "threat"
+      },
+      "doc": "追猎实体已激活"
+    },
+    {
+      "category": "condition",
+      "name": "entity_guarding",
+      "signature": "(args, ctx)",
+      "schema": {
+        "entity": "threat",
+        "location": "location?"
+      },
+      "doc": "追猎实体被门挡住、正守在 location（未给出时任意地点）门外"
+    },
+    {
+      "category": "effect",
+      "name": "set_flags",
+      "signature": "(args, ctx)",
+      "schema": "dict",
+      "doc": "合并写入 world_state.flags"
+    },
+    {
+      "category": "effect",
+      "name": "add_clues",
+      "signature": "(args, ctx)",
+      "schema": "clue",
+      "doc": "追加线索（去重）"
+    },
+    {
+      "category": "effect",
+      "name": "add_items",
+      "signature": "(args, ctx)",
+      "schema": "item",
+      "doc": "背包追加物品（去重）"
+    },
+    {
+      "category": "effect",
+      "name": "remove_items",
+      "signature": "(args, ctx)",
+      "schema": "item",
+      "doc": "背包移除物品"
+    },
+    {
+      "category": "effect",
+      "name": "san_delta",
+      "signature": "(args, ctx)",
+      "schema": "int",
+      "doc": "SAN 增减，夹在 [0, san_max]"
+    },
+    {
+      "category": "effect",
+      "name": "hp_delta",
+      "signature": "(args, ctx)",
+      "schema": "int",
+      "doc": "HP 增减，夹在 [0, hp_max]"
+    },
+    {
+      "category": "effect",
+      "name": "set_dimensions",
+      "signature": "(args, ctx)",
+      "schema": "dict",
+      "doc": "合并写入 influence_dimensions"
+    },
+    {
+      "category": "effect",
+      "name": "trigger_ending",
+      "signature": "(args, ctx)",
+      "schema": {
+        "id": "ending",
+        "variant": "str?"
+      },
+      "doc": "请求进入结局；同一次结算中先到先得"
+    },
+    {
+      "category": "effect",
+      "name": "pursuit",
+      "signature": "(args, ctx)",
+      "schema": {
+        "entity": "threat",
+        "action": "str"
+      },
+      "doc": "激活 / 解除追猎实体（activate | deactivate）"
+    },
+    {
+      "category": "effect",
+      "name": "note",
+      "signature": "(args, ctx)",
+      "schema": "str",
+      "doc": "给本回合叙事追加一条客观事实"
+    },
+    {
+      "category": "pursuit_behavior",
+      "name": "hunter",
+      "signature": {
+        "on_activate": "(self, args, ctx)",
+        "advance": "(self, args, ctx)",
+        "on_player_move": "(self, args, ctx)",
+        "build_context": "(self, args, ctx)"
+      },
+      "schema": null,
+      "doc": "追踪目标上一回合的位置；支持移动延迟、门阻隔与同室超时抓捕"
+    },
+    {
+      "category": "value_source",
+      "name": "stat",
+      "signature": "(args, ctx)",
+      "schema": {
+        "path": "str",
+        "default": "any?"
+      },
+      "doc": "读取 state 中 path 处的值"
+    },
+    {
+      "category": "value_source",
+      "name": "condition",
+      "signature": "(args, ctx)",
+      "schema": "condition",
+      "doc": "条件是否成立（bool）"
+    },
+    {
+      "category": "value_source",
+      "name": "const",
+      "signature": "(args, ctx)",
+      "schema": "any",
+      "doc": "常量"
+    },
+    {
+      "category": "value_source",
+      "name": "round",
+      "signature": "(args, ctx)",
+      "schema": null,
+      "doc": "当前回合数"
+    }
+  ]
+}

@@ -2,6 +2,8 @@ from astrbot.api import logger
 from astrbot.api.star import Context
 from ..game_state.character_card import BACKGROUND_FIELDS, build_identity_block
 from ..game_state.placeholder_resolver import resolve_in
+from ..game_state.pursuit import get_configs
+from ..game_state.registry import get_default_engine
 from ..game_state.location_context import (
     build_adjacent_locations_context,
     build_runtime_location_context,
@@ -15,7 +17,6 @@ from ..game_state.location_context import (
     has_cross_wall_contact_history,
     get_module_npcs,
     get_module_threat_entities,
-    get_primary_pursuer_name,
     is_threat_entity,
     should_enable_cross_wall_npc_context,
 )
@@ -45,6 +46,7 @@ class RhythmAI:
         self.provider_name = provider_name
         self.fallback_provider_names = list(fallback_provider_names or [])
         self.config = config or {}
+        self.engine = get_default_engine()
         self.prompts = self._load_prompts()
         self._call_metrics = {}
 
@@ -166,7 +168,7 @@ class RhythmAI:
         game_state: dict,
         module_data: dict
     ) -> str:
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         round_count = game_state.get("round_count", 0)
         clues_found = game_state.get("world_state", {}).get("clues_found", [])
         stages = module_data.get("module_info", {}).get("stages", "")
@@ -199,8 +201,7 @@ class RhythmAI:
             '  "next_line_goal": "what the NPC wants to confirm or push this turn",\n'
             '  "voice_style": "brief note on tone and phrasing",\n'
             '  "must_acknowledge": ["what in the latest player input must be directly reacted to"],\n'
-            '  "knowledge_boundary": "what the NPC must not invent or overstate",\n'
-            '  "should_open_door": false\n'
+            '  "knowledge_boundary": "what the NPC must not invent or overstate"\n'
             "}\n\n"
             "# NPC记忆更新任务\n"
             "当场景中有可交互NPC，且玩家本轮行动涉及NPC互动（对话、展示证据、做出承诺等）时，你必须输出 npc_memory_updates。\n"
@@ -215,7 +216,7 @@ class RhythmAI:
             "- trust_signals: 描述本轮信任变化信号 [{\"signal\": \"信号描述\", \"round\": 当前轮次, \"direction\": \"+\"或\"-\"}]。\n"
             "- last_impression: {\"focus\": \"NPC本轮关注重点\", \"attitude_snapshot\": \"当前态度\", \"source_round\": 当前轮次}\n"
             "- trust_change_reasons: 一个字符串key的列表，每个key必须来自NPC数据中的 available_trust_reasons 列表。同一轮可命中多个原因。如果本轮没有值得改变信任的行为，不输出此字段。\n"
-            "- 信任匹配原则：宽松匹配。玩家的行为只要在语义上接近某个 available_trust_reasons 中的key，就应该触发。例如玩家说了自己的名字、来历、目的中的任何一项，都可以匹配 shared_personal_info；玩家表达理解、同情、安慰，都可以匹配 showed_empathy；玩家主动询问NPC的状况、故事、感受，都可以匹配 asked_about_her；玩家说话语气平和、没有催促施压，可以匹配 patient_and_respectful 或 calm_communication。一轮中多个reason同时触发是正常且鼓励的。\n"
+            "- 信任匹配原则：宽松匹配。玩家行为的语义接近某个 available_trust_reasons 中的 key 时，可以触发。分享信息、表达关心、主动询问或平和沟通都应根据当前 NPC 数据判断，不要使用模组未提供的 reason。一轮可同时命中多个 reason。\n"
             "- 只输出有内容的字段，空列表/空对象的字段可以省略。\n\n"
             "## npc_memory_updates schema\n"
             "{\n"
@@ -247,7 +248,7 @@ class RhythmAI:
             "- 如果NPC上下文中包含 interaction_mode=cross_wall_voice_only，说明该NPC通过墙壁交流，只能听到声音，不能看到对方。\n"
             "- 隔墙交流时，npc_action_guide的response_strategy应体现隔墙的物理隔断感。\n"
             "- 当 dialogue_act 为 probe 时，只保留一个最关键的问题，不要连续盘问。\n"
-            "- must_acknowledge 应优先覆盖玩家本轮刚刚提供的关键信息、善意、求助、证据或对主要威胁实体位置的报告。\n"
+            "- must_acknowledge 应优先覆盖玩家本轮刚刚提供的关键信息、善意、求助、证据或对各威胁实体位置的报告；分别回应，不要混淆实体。\n"
             "- 如果NPC记忆中已有answered_questions或player_facts记录了某信息，不要在next_line_goal中重复追问这些已回答的问题。\n"
             "- 重复追问已回答信息是BUG。NPC应根据记忆推进对话，而非循环问同样的问题。\n"
             "- NPC对话节奏原则：NPC不是审讯者。当玩家展示善意（分享信息、表达关心、提供帮助）时，NPC应该给予正向反馈（感谢、放松语气、分享一点自己的信息），而不是立刻抛出下一个质疑。next_line_goal应该是自然的对话推进，不是连续追问清单。\n"
@@ -351,29 +352,47 @@ class RhythmAI:
                     "attitude": attitude,
                     "dialogue_act": "listen",
                     "response_strategy": "",
-                    "next_line_goal": "先判断门外的人是否可信，不主动泄露信息",
+                    "next_line_goal": "先判断交流对象是否可信，不主动泄露信息",
                     "voice_style": self._build_npc_voice_style(npc_data, trust_level, medium_min, high_min, True),
                     "must_acknowledge": [],
                     "knowledge_boundary": self._build_knowledge_boundary(npc_data, True),
-                    "should_open_door": False,
                 }
 
         dialogue_guide = get_entity_dialogue_guide(npc_data)
         dialogue_cfg = npc_data.get("dialogue", {}) if isinstance(npc_data.get("dialogue"), dict) else {}
         if isinstance(dialogue_cfg.get("guide"), dict):
             dialogue_guide = dialogue_cfg.get("guide", {})
-        lower_input = str(player_input or "").lower()
         module_data = (game_state or {}).get("module_data", {}) if isinstance(game_state, dict) else {}
-        primary_threat_name = get_primary_pursuer_name(module_data)
+        threat_names = list(get_configs(module_data))
+        companion_command = (rule_plan or {}).get("companion_command")
+        companion_command = companion_command if isinstance(companion_command, dict) else {}
+        preset_task_request = (rule_plan or {}).get("preset_task_request")
+        preset_task_request = preset_task_request if isinstance(preset_task_request, dict) else {}
+        input_dialogue_guide = (rule_plan or {}).get("npc_action_guide")
+        input_dialogue_guide = input_dialogue_guide if isinstance(input_dialogue_guide, dict) else {}
+        input_dialogue_act = str(
+            (rule_plan or {}).get("dialogue_act")
+            or input_dialogue_guide.get("dialogue_act")
+            or normalized_action.get("dialogue_act")
+            or ""
+        ).strip().lower()
 
-        # 紧急协助阈值（低于正式入队阈值）
+        # 紧急协助阈值（低于正式入队阈值）；请求意图只使用结构化结果。
         emergency_threshold = float(npc_data.get("emergency_help_threshold", high_min))
-        help_keywords = ["帮", "救", "引开", "help", "bait", "distract", "堵"]
-        if primary_threat_name:
-            help_keywords.append(primary_threat_name.lower())
-            help_keywords.append(primary_threat_name)
-        is_requesting_help = any(kw in lower_input for kw in help_keywords)
-        must_acknowledge = self._build_acknowledgement_targets(player_input, threat_name=primary_threat_name)
+        is_requesting_help = bool(
+            (companion_command.get("command") and companion_command.get("target_npc") == focused_npc)
+            or (preset_task_request.get("task_id") and preset_task_request.get("target_npc") == focused_npc)
+            or (
+                input_dialogue_act in {"request_help", "request_action", "propose_plan", "confirm_help"}
+                and (input_dialogue_guide.get("focus_npc") or target_key) == focused_npc
+            )
+        )
+        must_acknowledge = self._build_acknowledgement_targets(
+            player_input,
+            rule_plan=rule_plan,
+            threat_names=threat_names,
+            is_requesting_help=is_requesting_help,
+        )
 
         if trust_level >= high_min:
             response_strategy = (
@@ -381,31 +400,27 @@ class RhythmAI:
                 or dialogue_guide.get("cooperation")
                 or ((runtime_state.get("soft_state") or {}).get("summary"))
                 or get_entity_profile_text(npc_data, "current_state")
-                or "Stay alert but cooperate."
+                or "保持谨慎，愿意配合。"
             )
-            should_open_door = False
         elif trust_level >= emergency_threshold and is_requesting_help:
             # 紧急协助：信任达到紧急阈值且玩家在求助
             response_strategy = (
                 dialogue_guide.get("emergency_help")
-                or "在确认主要威胁实体位置安全后，愿意执行一次短时协助动作"
+                or "在确认当前条件允许后，愿意执行一次短时协助动作"
             )
-            should_open_door = False
         elif trust_level >= medium_min:
             response_strategy = (
                 dialogue_guide.get("medium_trust")
                 or ((runtime_state.get("soft_state") or {}).get("summary"))
                 or get_entity_profile_text(npc_data, "current_state")
-                or "Keep probing but share a small amount of information."
+                or "适度确认信息，同时分享少量已知内容。"
             )
-            should_open_door = False
         else:
             response_strategy = (
                 dialogue_guide.get("low_trust")
                 or get_entity_first_appearance(npc_data)
-                or "Answer through the door and keep the player at distance."
+                or "谨慎回应，保持适当距离。"
             )
-            should_open_door = False
 
         next_line_goal = self._build_next_line_goal(
             known_fact_keys=known_fact_keys,
@@ -437,7 +452,6 @@ class RhythmAI:
             "voice_style": self._build_npc_voice_style(npc_data, trust_level, medium_min, high_min, is_cross_wall),
             "must_acknowledge": must_acknowledge,
             "knowledge_boundary": self._build_knowledge_boundary(npc_data, is_cross_wall),
-            "should_open_door": should_open_door,
         }
         if is_cross_wall:
             guide["cross_wall"] = True
@@ -457,6 +471,7 @@ class RhythmAI:
         # Phase 3/4 后 location_context 经过 resolve_in, LLM 输出不该盖掉它。
         # 用 base_result 的已解析版本无条件覆盖; 其他系统生成的 context 同理。
         normalized["location_context"] = base_result["location_context"]
+        normalized["threat_chases"] = base_result["location_context"].get("threat_chases", {})
         normalized["threat_entity_context"] = base_result["threat_entity_context"]
         normalized["npc_context"] = base_result["npc_context"]
         normalized["atmosphere_guide"] = base_result["atmosphere_guide"]
@@ -531,13 +546,13 @@ class RhythmAI:
         return normalized
 
     def _build_upcoming_checks(self, game_state: dict, module_data: dict) -> str:
-        current_location = game_state.get("current_location", "master_bedroom")
-        location_context = build_runtime_location_context(game_state, module_data, current_location)
+        current_location = game_state["current_location"]
+        location_context = build_runtime_location_context(game_state, module_data, current_location, engine=self.engine)
         return str(location_context.get("upcoming_checks") or "（本场景无预定检定）")
 
     def _build_scene_context(self, game_state: dict, module_data: dict, rule_plan: dict, player_input: str = "") -> str:
-        current_location = game_state.get("current_location", "master_bedroom")
-        location_context = build_runtime_location_context(game_state, module_data, current_location)
+        current_location = game_state["current_location"]
+        location_context = build_runtime_location_context(game_state, module_data, current_location, engine=self.engine)
         npc_context = self._build_scene_npc_context(game_state, module_data, player_input=player_input, rule_plan=rule_plan)
         threat_entity_context = self._build_scene_threat_entity_context(game_state, module_data)
         atmosphere_guide = module_data.get("module_info", {}).get("atmosphere_guide", {})
@@ -585,17 +600,13 @@ class RhythmAI:
                 "Current threat entity context:",
                 json.dumps(threat_entity_context, ensure_ascii=False, indent=2),
             ])
-        threat_chase = (
-            location_context.get("threat_chase")
-            or location_context.get("butler_chase")
-            if isinstance(location_context, dict)
-            else None
-        )
-        if threat_chase:
+        threat_chases = location_context.get("threat_chases", {}) if isinstance(location_context, dict) else {}
+        if isinstance(threat_chases, dict) and threat_chases:
             parts.extend([
                 "",
-                "Active primary threat chase context:",
-                json.dumps(threat_chase, ensure_ascii=False, indent=2),
+                "各威胁实体追逐上下文（threat_chases，按实体 ID 分别记录）：",
+                json.dumps(threat_chases, ensure_ascii=False, indent=2),
+                "逐实体解读 active/status、位置与 target；blocked 只约束对应实体，不能据此消除其他实体的追逐压力。",
             ])
         adjacent_context = build_adjacent_locations_context(game_state, module_data, current_location)
         adjacent_context = resolve_in(adjacent_context, card, player_state)  # Phase 3
@@ -614,7 +625,7 @@ class RhythmAI:
         return "\n".join(parts)
 
     def _build_scene_npc_context(self, game_state: dict, module_data: dict, player_input: str = "", rule_plan: dict = None) -> dict:
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         npc_states = game_state.get("world_state", {}).get("npcs", {})
         normalized_action = (rule_plan or {}).get("normalized_action", {}) if isinstance(rule_plan, dict) else {}
         input_classification = str((rule_plan or {}).get("input_classification") or "").strip().lower()
@@ -702,7 +713,7 @@ class RhythmAI:
         return scene_npcs
 
     def _build_scene_threat_entity_context(self, game_state: dict, module_data: dict) -> dict:
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         npc_states = game_state.get("world_state", {}).get("npcs", {})
         scene_threat_entities = {}
 
@@ -727,7 +738,7 @@ class RhythmAI:
     def _build_history_summaries(self, game_state: dict) -> str:
         narrative_history = list(game_state.get("narrative_history", []))
         if not narrative_history:
-            return "No prior turns."
+            return "暂无历史回合。"
 
         parts = []
         for entry in narrative_history:
@@ -741,8 +752,8 @@ class RhythmAI:
         return "\n".join(parts)
 
     def _build_base_result(self, player_input: str, rule_plan: dict, game_state: dict, module_data: dict) -> dict:
-        current_location = game_state.get("current_location", "master_bedroom")
-        location_context = build_runtime_location_context(game_state, module_data, current_location)
+        current_location = game_state["current_location"]
+        location_context = build_runtime_location_context(game_state, module_data, current_location, engine=self.engine)
         atmosphere_guide = module_data.get("module_info", {}).get("atmosphere_guide", {})
         feasibility = (rule_plan or {}).get("feasibility", {})
         npc_context = self._build_scene_npc_context(game_state, module_data, player_input=player_input, rule_plan=rule_plan)
@@ -771,12 +782,13 @@ class RhythmAI:
             "feasible": bool(feasibility.get("ok", True)),
             "hint": feasibility.get("reason"),
             "location_context": location_context,
+            "threat_chases": location_context.get("threat_chases", {}),
             "object_context": object_context,
             "threat_entity_context": threat_entity_context,
             "npc_context": npc_context,
             "npc_action_guide": npc_action_guide,
             "atmosphere_guide": atmosphere_guide_resolved,
-            "stage_assessment": "Stable pacing",
+            "stage_assessment": "节奏平稳",
             "world_changes": {},
             "creative_additions": {},
             "continuity_flag": None,
@@ -845,34 +857,54 @@ class RhythmAI:
                 normalized[key] = value
         return normalized
 
-    def _build_acknowledgement_targets(self, player_input: str, threat_name: str = "") -> list:
+    def _build_acknowledgement_targets(
+        self,
+        player_input: str,
+        rule_plan: dict = None,
+        threat_names: list = None,
+        is_requesting_help: bool = False,
+    ) -> list:
         text = str(player_input or "").strip()
         lowered = text.lower()
-        lowered_threat_name = str(threat_name or "").strip().lower()
-        if not text:
-            return []
+        rule_plan = rule_plan if isinstance(rule_plan, dict) else {}
+        normalized_action = rule_plan.get("normalized_action")
+        normalized_action = normalized_action if isinstance(normalized_action, dict) else {}
+        companion_command = rule_plan.get("companion_command")
+        companion_command = companion_command if isinstance(companion_command, dict) else {}
+        object_context = rule_plan.get("object_context")
+        object_context = object_context if isinstance(object_context, dict) else {}
+        threat_names = [str(name).strip() for name in (threat_names or []) if str(name).strip()]
 
         targets = []
-
+        if is_requesting_help:
+            targets.append("玩家提出了协助请求或行动分工")
+        action_verb = str(normalized_action.get("verb") or "").strip().lower()
+        if object_context.get("type") == "clue" or (
+            action_verb in {"show", "present", "give"}
+            and normalized_action.get("target_kind") in {"object", "inventory"}
+        ):
+            targets.append("玩家本轮涉及的线索、证据或物品互动")
+        mentioned_threats = [
+            name for name in threat_names
+            if name.lower() in lowered
+            or name == companion_command.get("target_entity")
+            or (
+                normalized_action.get("target_kind") == "threat_entity"
+                and name == normalized_action.get("target_key")
+            )
+        ]
+        if mentioned_threats:
+            targets.append(f"玩家提到的威胁实体：{'、'.join(mentioned_threats)}；分别回应，不要混淆")
         if any(marker in text for marker in ["我是", "我叫", "叫我", "身份"]) or any(
             marker in lowered for marker in ["i am", "i'm", "my name is"]
         ):
             targets.append("玩家主动说明了自己的身份或名字")
         if any(marker in text for marker in ["怎么来", "来到这里", "为什么在", "醒来", "被困", "进来"]):
             targets.append("玩家解释了自己为何会出现在这里")
-        if any(marker in text for marker in ["想", "要", "打算", "离开", "合作", "帮", "救"]):
-            targets.append("玩家说明了自己的目的或请求")
         if any(marker in text for marker in ["别怕", "别担心", "我不会伤害你", "没事", "你还好吗", "我想帮你"]) or any(
             marker in lowered for marker in ["trust me", "i can help", "are you okay"]
         ):
             targets.append("玩家表达了关心、安抚或善意")
-        threat_markers = ["它在", "门口", "客厅", "楼下", "看不见", "视线"]
-        if threat_name:
-            threat_markers.append(threat_name)
-        if any(marker in text for marker in threat_markers) or (lowered_threat_name and lowered_threat_name in lowered):
-            targets.append("玩家提到了主要威胁实体的位置、规律或威胁")
-        if any(marker in text for marker in ["给你看", "我找到", "房产广告", "笔记", "蓝图", "证据"]):
-            targets.append("玩家拿出了线索或证据")
 
         return targets[:3]
 
@@ -994,7 +1026,6 @@ class RhythmAI:
             "knowledge_boundary": str(
                 npc_guide.get("knowledge_boundary") or base_guide.get("knowledge_boundary") or ""
             ).strip(),
-            "should_open_door": bool(npc_guide.get("should_open_door", base_guide.get("should_open_door", False))),
         }
 
         if bool(npc_guide.get("cross_wall") or base_guide.get("cross_wall")):
@@ -1057,20 +1088,20 @@ class RhythmAI:
             "  }\n"
             "}\n\n"
             "## 通道判定铁律（违反即视为剧透 BUG）\n"
-            "- voice_only：玩家只能听到声音、未见到本人（典型场景：interaction_mode=cross_wall_voice_only，或 NPC 在视野外通过门/墙发声）。descriptor 仅可描述声音特征（音色、性别推测、语气），禁止任何外貌、服装、动作、表情描写，禁止使用 NPC 真名。例：「冷漠的女声」「压抑的低语」。\n"
-            "- visual：玩家与 NPC 同处一室、能看见 NPC 本人，但 NPC 还没自报姓名，玩家也未通过证物/他人之口知道 NPC 名字（即 memory.player_facts 内不含该 NPC 的 name/identity 类信息）。descriptor 仅可用外观短语，禁止使用 NPC 真名。例：「床边的年轻女人」「黑西装的男人」。\n"
-            "- name_known：玩家已经通过对话或线索知道 NPC 真名（典型证据：memory.player_facts 命中 name/identity，或 memory.answered_questions 含身份相关 key，或本轮 NPC 主动报出姓名）。descriptor 用 NPC 真名或常用短称谓。例：「艾米莉」。\n\n"
+            "- voice_only：玩家只能听到声音、未见到本人（例如 interaction_mode=cross_wall_voice_only，或 NPC 在视野外发声）。descriptor 仅可描述已感知的音色、语气，禁止任何外貌、服装、动作、表情描写，禁止使用 NPC 真名。例：「平静的声音」「压抑的低语」。\n"
+            "- visual：玩家能看见 NPC 本人，但 NPC 还没自报姓名，玩家也未通过证物/他人之口知道 NPC 名字（即 memory.player_facts 内不含该 NPC 的 name/identity 类信息）。descriptor 仅可用外观短语，禁止使用 NPC 真名。例：「身旁的陌生人」「穿深色衣服的人」。\n"
+            "- name_known：玩家已经通过对话或线索知道 NPC 真名（典型证据：memory.player_facts 命中 name/identity，或 memory.answered_questions 含身份相关 key，或本轮 NPC 主动报出姓名）。descriptor 用模组中该 NPC 的真名或已知常用称谓。\n\n"
             "## 单调约束\n"
             "- runtime_state.player_descriptor 已存在时，channel 不允许倒退。已经达到 name_known 的，必须继续 name_known；已经 visual 的，不可回退到 voice_only（除非剧情明确导致玩家失去视觉接触，但仍不可回退已知的姓名）。\n"
             "- 如果你判断本轮没有任何感知通道升级，且已有 player_descriptor 仍然准确，可以原样重复输出（保持 UI 文案稳定），或者省略该 NPC 条目（此时系统保留旧值）。\n\n"
             "## 谁应当被输出\n"
             "- 同场景且玩家能看见 → 必出（visual 或 name_known）\n"
             "- npc_context 中存在 interaction_mode=cross_wall_voice_only 的隔墙 NPC，且 runtime_state.memory 中已有 overheard_remote_dialogue / interaction_history 等接触证据 → 必出（voice_only 或更高，descriptor 必须仅描述声音）\n"
-            "- 同场景但玩家完全未察觉（如 NPC 藏在暗处、玩家入场时模组叙述还没引入她）→ 不要输出该 NPC，不要在卡片上提前曝光「她在这里」\n"
+            "- 同场景但玩家完全未察觉（如 NPC 尚未被场景叙述引入）→ 不要输出该 NPC，不要在卡片上提前曝光其存在\n"
             "- npc_context 中没有的 NPC，不要凭空输出\n\n"
             "## 反例（禁止）\n"
             "- 玩家只在隔壁说了一句话、对方还没回应 → 不要输出 voice_only 称谓（玩家此刻还没听到对方声音）\n"
-            "- 玩家只听到声音 → 不要写「穿黑衣的女人」（混入了视觉信息）\n"
+            "- 玩家只听到声音 → 不要写「穿深色衣服的人」（混入了视觉信息）\n"
             "- NPC 还没报名字、玩家也没从证物得知 → 不要写真名\n"
         )
 

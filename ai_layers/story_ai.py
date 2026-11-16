@@ -212,7 +212,7 @@ class StoryAI:
             return ""
 
         # --- Build rhythm context (from RhythmAI methods) ---
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         round_count = game_state.get("round_count", 0)
         clues_found = game_state.get("world_state", {}).get("clues_found", [])
         stages = module_data.get("module_info", {}).get("stages", "")
@@ -274,8 +274,7 @@ class StoryAI:
             '  "next_line_goal": "what the NPC wants to confirm or push this turn",',
             '  "voice_style": "brief note on tone and phrasing",',
             '  "must_acknowledge": ["what in the latest player input must be directly reacted to"],',
-            '  "knowledge_boundary": "what the NPC must not invent or overstate",',
-            '  "should_open_door": false',
+            '  "knowledge_boundary": "what the NPC must not invent or overstate"',
             "}",
             "",
             "# NPC记忆更新任务",

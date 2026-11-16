@@ -10,7 +10,7 @@
  *   - npc_present_description / threat_present_description (始终展示, 让作者自己核对触发条件)
  *   - first_entry_blocked.text (仅当 not visited)
  *   - npc_reactions (按 NPC 名分组, 展示 follow_arrival / knowledge)
- *   - 状态徽章: hidden / has_door / is_ending_location / has_butler 等
+ *   - 状态徽章: visible_when / has_door / on_enter 等
  */
 window.Editor = window.Editor || {};
 window.Editor.ScenePanel = (function () {
@@ -55,10 +55,9 @@ window.Editor.ScenePanel = (function () {
         const isVisited = s.runtime.visitedKeys.has(key);
 
         const badges = [];
-        if (loc.hidden) badges.push('<span class="badge badge-warn">hidden</span>');
+        if (loc.visible_when != null) badges.push('<span class="badge badge-warn">visible_when</span>');
         if (loc.has_door) badges.push('<span class="badge">has_door</span>');
-        if (loc.has_butler) badges.push('<span class="badge badge-danger">has_butler</span>');
-        if (loc.is_ending_location) badges.push('<span class="badge badge-accent">ending: ' + _esc(loc.ending_id || "?") + '</span>');
+        if (loc.on_enter) badges.push('<span class="badge badge-accent">on_enter</span>');
         if (loc.npc_location) badges.push('<span class="badge">npc_location</span>');
         if (loc.sancheck) badges.push('<span class="badge badge-warn">sancheck: ' + _esc(loc.sancheck) + '</span>');
 
@@ -162,14 +161,15 @@ window.Editor.ScenePanel = (function () {
             }
         }
 
-        // 隐藏条件
-        if (loc.reveal_conditions) {
-            sections.push(
-                '<div class="scene-block scene-block-meta">' +
-                    '<div class="scene-block-title">显现条件 (reveal_conditions)</div>' +
-                    '<pre class="scene-text scene-text-mono">' + _esc(JSON.stringify(loc.reveal_conditions, null, 2)) + '</pre>' +
-                '</div>'
-            );
+        for (const field of ["visible_when", "true_name_when", "on_enter"]) {
+            if (loc[field] != null) {
+                sections.push(
+                    '<div class="scene-block scene-block-meta">' +
+                        '<div class="scene-block-title">' + _esc(field) + '</div>' +
+                        '<pre class="scene-text scene-text-mono">' + _esc(JSON.stringify(loc[field], null, 2)) + '</pre>' +
+                    '</div>'
+                );
+            }
         }
 
         // hidden_name 提示

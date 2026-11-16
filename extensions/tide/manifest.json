@@ -1,0 +1,12 @@
+{
+    "ns": "tide",
+    "version": "1.0.0",
+    "api_version": 1,
+    "provides": {
+        "condition": ["tide:high_tide"],
+        "effect": ["tide:flood"],
+        "value_source": ["tide:water_level"],
+        "ai_context": ["tide:weather"]
+    },
+    "description": "潮汐灯塔示例：六回合循环潮汐、地点淹没和叙事上下文。"
+}

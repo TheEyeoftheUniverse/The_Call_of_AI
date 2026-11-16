@@ -23,10 +23,10 @@
 """
 
 import logging
-import random
 import re
 from typing import Any, Dict, List, Optional
 
+from . import coc_rules
 from .character_card import (
     ATTRIBUTE_RANGES,
     BACKGROUND_FIELDS,
@@ -86,7 +86,7 @@ def _get_attribute(card: Optional[Dict[str, Any]],
         if key in attrs:
             return str(attrs[key])
     if isinstance(player_state, dict):
-        # PRESET_PLAYER_PROFILE 没有 attributes 字段, 但 LUCK 在 top-level
+        # 模组 player_defaults 可能没有 attributes 字段, 但 LUCK 在 top-level
         if key == "LUCK" and "luck" in player_state:
             return str(player_state["luck"])
     return ""
@@ -193,7 +193,7 @@ def resolve_in(obj: Any,
 # ============================================================================
 # Phase 5: 硬 placeholder ({检定:X} / {自动:X>=N})
 # 在开局时解析, 骰子结果回灌到 module_data 文本 + 累积 pending_checks 供前端
-# 骰点动画管线。d100+threshold 逻辑内联实现, 复用 get_check_value 做取值;
+# 骰点动画管线。d100 走 coc_rules, 复用 get_check_value 做取值;
 # 不 import rule_ai 以避免 game_state -> ai_layers 循环依赖。
 # 需求文档: docs/requirements/2026-05-03-placeholder-and-background-routing.md §3.2.2
 # ============================================================================
@@ -220,26 +220,6 @@ _RESOLVED_AUTO_RE = re.compile(
     r"\[(?:未达标:\s*)?([A-Za-z一-鿿]+).*?d100=\d+/\d+\s+(?:成功|失败|大成功|大失败)\]"
 )
 _RESOLVED_AUTO_PASS_RE = re.compile(r"自动通过（([A-Za-z一-鿿]+)=\d+≥(\d+)）")
-
-
-# ---- 内联 d100 辅助 (公式与 rule_ai 完全一致, 仅 5 行) ----
-
-def _compute_threshold(player_skill: int, difficulty: str) -> int:
-    if not isinstance(player_skill, int) or player_skill < 0:
-        return 0
-    if difficulty == "困难":
-        return max(1, player_skill // 2)
-    if difficulty == "极难":
-        return max(1, player_skill // 5)
-    return max(1, player_skill)
-
-
-def _describe_result(success: bool, critical_success: bool, critical_failure: bool) -> str:
-    if critical_success:
-        return "大成功"
-    if critical_failure:
-        return "大失败"
-    return "成功" if success else "失败"
 
 
 def _normalize_hard_difficulty(raw: Optional[str]) -> str:
@@ -284,25 +264,21 @@ def _build_skill_check_payload(
     retry_count: int = 0,
     idx: int = 0,
 ) -> dict:
-    threshold = _compute_threshold(player_value, difficulty)
-    roll = random.randint(1, 100)
-    success = roll <= threshold
-    critical_success = roll <= 5
-    critical_failure = roll >= 96
-    desc = _describe_result(success, critical_success, critical_failure)
+    check = coc_rules.roll_check(player_value, difficulty, skill_name)
+    success = check["success"]
     return {
         "type": "skill_check",
         "idx": int(idx or 0),
         "label": label,
         "skill": skill_name,
-        "difficulty": difficulty,
+        "difficulty": check["difficulty"],
         "player_skill": player_value,
-        "roll": roll,
-        "threshold": threshold,
+        "roll": check["roll"],
+        "threshold": check["threshold"],
         "success": success,
-        "critical_success": critical_success,
-        "critical_failure": critical_failure,
-        "description": desc,
+        "critical_success": check["critical_success"],
+        "critical_failure": check["critical_failure"],
+        "description": check["result_description"],
         "pushed": int(retry_count or 0) > 0,
         "pushable": retry_policy == "default" and not success,
         "retry_count": max(0, int(retry_count or 0)),

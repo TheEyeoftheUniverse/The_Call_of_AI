@@ -36,7 +36,6 @@ const WORKFLOW_LABELS = {
     attitude: "态度",
     response_strategy: "回应策略",
     next_line_goal: "下一句目标",
-    should_open_door: "是否开门",
     atmosphere_guide: "氛围指引",
     runtime_state: "运行状态",
     location: "位置",
@@ -312,7 +311,6 @@ function workflowRhythmGuideSummary(result) {
         workflowPill("节奏结论", result && result.feasible !== false ? "可推进" : "受阻", result && result.feasible !== false ? "success" : "danger"),
         workflowPill("焦点 NPC", guide.focus_npc),
         workflowPill("下一句目标", guide.next_line_goal),
-        workflowPill("是否开门", guide.should_open_door, guide.should_open_door ? "success" : ""),
     ]);
 }
 

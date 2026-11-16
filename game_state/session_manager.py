@@ -1,8 +1,13 @@
 import json
 import os
 import copy
-import random
 from collections import deque
+from . import coc_rules
+from .effects import apply_world_changes
+from .module_loader import ModuleValidationError, errors_of, validate_module
+from .registry import get_default_engine
+from .pursuit import PursuitEngine, default_chase_state, get_configs
+from .texts import get_text
 from typing import Dict, Any, List, Set
 from .location_context import (
     DEFAULT_RUNTIME_MEMORY_TEMPLATE,
@@ -12,53 +17,30 @@ from .location_context import (
     get_entity_first_appearance,
     get_module_all_entities,
     get_module_npcs,
-    get_module_threat_entities,
     get_present_npcs_for_location,
     get_present_threats_for_location,
-    get_primary_pursuer_name,
-    get_primary_pursuer_settings,
     normalize_exit_entry,
     normalize_module_data,
 )
 
 
-PRIMARY_PURSUER_ROLE = "primary_pursuer"
+SAVE_SCHEMA_VERSION = 2
 
 
-PRESET_PLAYER_PROFILE = {
-    "name": "调查员",
-    "san": 65,
-    "san_max": 99,
-    "hp": 12,
-    "hp_max": 12,
-    "mp": 11,
-    "mp_max": 11,
-    "luck": 50,
-    "era": "modern",
-    "era_custom": "",
-    "skills": {
-        "侦查": 60,
-        "图书馆": 60,
-        "聆听": 50,
-        "教育": 60,
-        "心理学": 50,
-        "说服": 50,
-        "话术": 40,
-        "潜行": 40,
-        "斗殴": 45,
-        "闪避": 30
-    },
-    "inventory": ["手电筒"]
-}
+class IncompatibleSaveError(ValueError):
+    """存档格式版本与当前引擎不一致，无法继续。"""
 
 
 class SessionManager:
     """游戏会话管理器"""
 
-    def __init__(self, default_module_name: str = "default_module"):
+    def __init__(self, default_module_name: str = "default_module", engine=None):
         self.sessions: Dict[str, Dict[str, Any]] = {}
+        self.engine = engine or get_default_engine()
+        self.pursuit = PursuitEngine(self.engine)
+        self._ending_in_progress = set()
+        self.module_issues: Dict[str, list] = {}
         self.default_module_name = default_module_name
-        self.default_module_data = self._load_module(default_module_name)
 
     def list_modules(self) -> list:
         """列出所有可用模组"""
@@ -94,27 +76,19 @@ class SessionManager:
         try:
             with open(module_path, "r", encoding="utf-8-sig") as f:
                 module_data = json.load(f)
+            issues = validate_module(module_data, self.engine)
+            self.module_issues[module_name] = issues
+            errors = errors_of(issues)
+            if errors:
+                raise ModuleValidationError(module_name, errors)
             return normalize_module_data(module_data)
-        except FileNotFoundError:
-            # 如果文件不存在，返回一个最小化的默认模组
-            return normalize_module_data({
-                "module_info": {
-                    "name": "默认模组",
-                    "theme": "克苏鲁恐怖",
-                    "target_rounds": 30
-                },
-                "locations": {},
-                "objects": {},
-                "npcs": {},
-                "escape_conditions": {}
-            })
         except json.JSONDecodeError as e:
             raise ValueError(f"模组JSON格式错误: {e}")
 
     def create_session(self, session_id: str, module_filename: str = None, custom_profile: Dict[str, Any] = None, character_card: Dict[str, Any] = None):
         """创建新游戏会话。
 
-        custom_profile 若给出，将取代 PRESET_PLAYER_PROFILE 注入 sessions[session_id]['player']。
+        custom_profile 若给出（角色卡导出的 profile），取代模组的 player_defaults 作为玩家状态。
         character_card 若给出，将作为完整 COC7 卡存到 sessions[session_id]['character_card']，
         供 AI prompt 拼装层读取背景等扩展字段。两者都需调用方先经 character_card.validate_card 校验。
         """
@@ -128,61 +102,41 @@ class SessionManager:
             "module_data": module_data,
             "current_location": initial_location,
             "round_count": 0,
-
-            "player": {
-                "name": "调查员",
-                "san": 65,
-                "hp": 12,
-                "skills": {
-                    "侦查": 60,
-                    "图书馆": 40,
-                    "聆听": 50
-                },
-                "inventory": ["手电筒"]
-            },
-
+            "save_schema_version": SAVE_SCHEMA_VERSION,
+            "player": self._build_default_player_state(module_data, custom_profile),
             "world_state": {
                 "clues_found": [],
                 "npcs": self._build_initial_npc_state(module_data),
                 "triggered_sanchecks": [],
                 "follow_arrival_seen": {},
-                "flags": {
-                    "door_unlocked": False,
-                    "truth_revealed": False
-                }
+                "flags": copy.deepcopy(module_data.get("initial_flags") or {}),
+                "ext": {},
             },
 
-            "influence_dimensions": self._build_default_influence_dimensions(),
+            "influence_dimensions": self._build_default_influence_dimensions(module_data),
 
             # 三层AI的上下文
             "rhythm_context": [],  # 节奏AI保存游戏状态变化
             "narrative_history": deque(),  # 文案AI保存每轮历史总结，长期保留供摘要回放
             "visited_locations": [initial_location],  # 已访问过的location key列表
         }
-        self.sessions[session_id]["player"] = self._build_default_player_state(custom_profile)
         if character_card:
             self.sessions[session_id]["character_card"] = copy.deepcopy(character_card)
-        self._ensure_runtime_defaults(self.sessions[session_id], module_data)
+        state = self.sessions[session_id]
+        self._ensure_runtime_defaults(state, module_data)
+        self._consume_turn_result(state, self.engine.emit("session_created", state, {"session_id": session_id}))
 
     def _get_initial_location(self, module_data: Dict[str, Any]) -> str:
-        """获取模组的初始位置"""
-        module_info = module_data.get("module_info", {})
-        configured = module_info.get("start_location")
-        locations = module_data.get("locations", {})
-
-        if configured in locations:
-            return configured
-        if "master_bedroom" in locations:
-            return "master_bedroom"
-        if locations:
-            return next(iter(locations))
-        return "master_bedroom"
+        configured = (module_data.get("module_info") or {}).get("start_location")
+        if configured not in (module_data.get("locations") or {}):
+            raise ValueError(f"模组 module_info.start_location 无效: {configured!r}")
+        return configured
 
     def _build_initial_npc_state(self, module_data: Dict[str, Any]) -> Dict[str, Any]:
         """根据模组NPC定义生成初始世界状态"""
         npc_states = {}
         module_npcs = get_module_npcs(module_data)
-        primary_pursuer_name = self._get_primary_pursuer_name(module_data)
+        pursuit_configs = get_configs(module_data)
         for npc_name, npc_data in get_module_all_entities(module_data).items():
             trust_module = npc_data.get("trust") if isinstance(npc_data.get("trust"), dict) else {}
             initial_trust = float(trust_module.get("initial", 0.0) or 0.0)
@@ -209,8 +163,8 @@ class SessionManager:
                 npc_states[npc_name]["location"] = initial_location
             if soft_state_module:
                 npc_states[npc_name]["soft_state"] = self._build_initial_soft_state(soft_state_module)
-            if primary_pursuer_name and npc_name == primary_pursuer_name:
-                npc_states[npc_name]["chase_state"] = self._build_default_butler_chase_state()
+            if npc_name in pursuit_configs:
+                npc_states[npc_name]["chase_state"] = default_chase_state()
             if companion_module and npc_name in module_npcs:
                 default_mode = str(companion_module.get("default_mode") or "wait").strip() or "wait"
                 npc_states[npc_name]["companion_mode"] = default_mode
@@ -238,17 +192,6 @@ class SessionManager:
             "tag": str(soft_state_module.get("initial_tag") or "neutral").strip() or "neutral",
             "summary": str(soft_state_module.get("initial_summary") or "").strip(),
             "updated_round": 0,
-        }
-
-    def _build_default_butler_chase_state(self) -> Dict[str, Any]:
-        return {
-            "active": False,
-            "status": "idle",
-            "target": None,
-            "activation_round": None,
-            "last_target_location": None,
-            "same_location_rounds": 0,
-            "blocked_at": None,
         }
 
     def _sync_single_npc_runtime_state(self, npc_state: Dict[str, Any], npc_data: Dict[str, Any] = None):
@@ -297,16 +240,6 @@ class SessionManager:
         if not isinstance(npc_state.get("preset_task_history"), list):
             npc_state["preset_task_history"] = []
 
-    def _get_primary_pursuer_name(self, module_data: Dict[str, Any]) -> str:
-        return get_primary_pursuer_name(module_data)
-
-    def _get_primary_pursuer_name_from_state(self, state: Dict[str, Any]) -> str:
-        module_data = (state or {}).get("module_data", {}) if isinstance(state, dict) else {}
-        return self._get_primary_pursuer_name(module_data)
-
-    def _get_primary_pursuer_settings(self, module_data: Dict[str, Any]) -> Dict[str, Any]:
-        return get_primary_pursuer_settings(module_data)
-
     def _get_module_preset_tasks(self, module_data: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(module_data, dict):
             return {}
@@ -329,20 +262,7 @@ class SessionManager:
         history.append(copy.deepcopy(entry))
 
     def _is_player_movement_restricted_by_pursuer_state(self, state: Dict[str, Any]) -> bool:
-        if not isinstance(state, dict):
-            return False
-        chase_state = self._get_butler_runtime_state(state).get("chase_state", {})
-        if not isinstance(chase_state, dict):
-            return False
-        current_location = str(state.get("current_location") or "").strip()
-        blocked_at = str(chase_state.get("blocked_at") or "").strip()
-        if bool(chase_state.get("active")) and str(chase_state.get("status") or "").strip() == "blocked":
-            return bool(current_location) and blocked_at == current_location
-        return (
-            bool(chase_state.get("active"))
-            and str(chase_state.get("status") or "").strip() != "blocked"
-            and str(chase_state.get("target") or "player").strip() == "player"
-        )
+        return isinstance(state, dict) and self.pursuit.active(state)
 
     def _is_micro_scene_visible(self, state: Dict[str, Any], micro_scene_cfg: Dict[str, Any]) -> bool:
         if not isinstance(state, dict) or not isinstance(micro_scene_cfg, dict):
@@ -351,88 +271,36 @@ class SessionManager:
         current_location = str(state.get("current_location") or "").strip()
         if not parent_location or current_location != parent_location:
             return False
+        return self.engine.evaluate(micro_scene_cfg.get("when"), state)
 
-        visible_when = micro_scene_cfg.get("visible_when", {}) if isinstance(micro_scene_cfg.get("visible_when"), dict) else {}
-        if visible_when.get("guard_room_is_parent") and self._get_butler_guard_room_from_state(state) != parent_location:
-            return False
-
-        inventory = state.get("player", {}).get("inventory", []) if isinstance(state.get("player", {}).get("inventory"), list) else []
-        required_inventory = [
-            str(item or "").strip()
-            for item in visible_when.get("requires_inventory", [])
-            if str(item or "").strip()
-        ]
-        if required_inventory and any(item not in inventory for item in required_inventory):
-            return False
-
-        flags = state.get("world_state", {}).get("flags", {}) if isinstance(state.get("world_state", {}).get("flags"), dict) else {}
-        required_flags = [
-            str(item or "").strip()
-            for item in visible_when.get("requires_flags", [])
-            if str(item or "").strip()
-        ]
-        if required_flags and any(not flags.get(flag) for flag in required_flags):
-            return False
-
-        return True
-
-    def _build_first_entry_block_config(
-        self,
-        entry_cfg: Dict[str, Any],
-        *,
-        fallback_flag: str = "",
-        fallback_text: str = "",
-        fallback_reason_flag: str = "",
-        fallback_reason: str = "",
-    ) -> Dict[str, Any]:
+    def _build_first_entry_block_config(self, entry_cfg: Dict[str, Any], entity: str = None) -> Dict[str, Any]:
         entry_cfg = entry_cfg if isinstance(entry_cfg, dict) else {}
         first_entry = entry_cfg.get("first_entry_blocked", {})
         if not isinstance(first_entry, dict):
-            first_entry = {}
-
-        legacy_flag = str(entry_cfg.get("first_enter_warning_flag") or "").strip()
-        legacy_text = str(entry_cfg.get("first_enter_text") or "").strip()
-        flag = str(first_entry.get("flag") or legacy_flag or fallback_flag or "").strip()
-        text = str(first_entry.get("text") or legacy_text or fallback_text or "").strip()
-        if not flag or not text:
+            return {}
+        flag = str(first_entry.get("flag") or "").strip()
+        text = str(first_entry.get("text") or "").strip()
+        if not text or (not flag and not entity):
             return {}
 
         mode = str(first_entry.get("mode") or "block").strip().lower()
         if mode != "warn_only":
             mode = "block"
 
-        reason_flag = str(first_entry.get("reason_flag") or fallback_reason_flag or "").strip()
-        reason_value = str(first_entry.get("reason_value") or fallback_reason or "").strip()
-
-        requires_current_location = first_entry.get("requires_current_location", [])
-        if isinstance(requires_current_location, str):
-            requires_current_location = [requires_current_location]
-        elif not isinstance(requires_current_location, list):
-            requires_current_location = []
-
-        visited_locations_on_block = first_entry.get("visited_locations_on_block", [])
-        if isinstance(visited_locations_on_block, str):
-            visited_locations_on_block = [visited_locations_on_block]
-        elif not isinstance(visited_locations_on_block, list):
-            visited_locations_on_block = []
+        def _str_list(value):
+            values = [value] if isinstance(value, str) else (value if isinstance(value, list) else [])
+            return [str(v or "").strip() for v in values if str(v or "").strip()]
 
         set_flags = first_entry.get("set_flags", {})
         return {
             "flag": flag,
+            "entity": entity,
             "text": text,
             "mode": mode,
-            "reason_flag": reason_flag,
-            "reason_value": reason_value,
-            "requires_current_location": [
-                str(value or "").strip()
-                for value in requires_current_location
-                if str(value or "").strip()
-            ],
-            "visited_locations_on_block": [
-                str(value or "").strip()
-                for value in visited_locations_on_block
-                if str(value or "").strip()
-            ],
+            "reason_flag": str(first_entry.get("reason_flag") or "").strip(),
+            "reason_value": str(first_entry.get("reason_value") or "").strip(),
+            "requires_current_location": _str_list(first_entry.get("requires_current_location")),
+            "visited_locations_on_block": _str_list(first_entry.get("visited_locations_on_block")),
             "set_flags": copy.deepcopy(set_flags) if isinstance(set_flags, dict) else {},
         }
 
@@ -443,7 +311,9 @@ class SessionManager:
         *,
         current_location: str = "",
     ) -> str:
-        if not isinstance(state, dict) or not isinstance(block_cfg, dict) or not block_cfg.get("flag"):
+        if not isinstance(state, dict) or not isinstance(block_cfg, dict):
+            return ""
+        if not block_cfg.get("flag") and not block_cfg.get("entity"):
             return ""
 
         active_location = str(current_location or state.get("current_location") or "").strip()
@@ -454,10 +324,15 @@ class SessionManager:
         world_state = state.setdefault("world_state", {})
         flags = world_state.setdefault("flags", {})
         flag = str(block_cfg.get("flag") or "").strip()
-        if flags.get(flag):
+        entity = block_cfg.get("entity")
+        warnings = world_state.setdefault("pursuit_warnings_shown", []) if entity and not flag else []
+        if (flag and flags.get(flag)) or (entity and not flag and entity in warnings):
             return ""
 
-        flags[flag] = True
+        if flag:
+            flags[flag] = True
+        elif entity:
+            warnings.append(entity)
         reason_flag = str(block_cfg.get("reason_flag") or "").strip()
         reason_value = str(block_cfg.get("reason_value") or "").strip()
         if reason_flag and reason_value:
@@ -472,7 +347,8 @@ class SessionManager:
             if location_key not in visited:
                 visited.append(location_key)
 
-        return str(block_cfg.get("text") or "").strip()
+        text = str(block_cfg.get("text") or "").strip()
+        return self._render_text_template(text, entity_name=entity).strip() if entity else text
 
     def _get_location_first_entry_block_config(self, state: Dict[str, Any], target_key: str) -> Dict[str, Any]:
         if not isinstance(state, dict):
@@ -480,7 +356,24 @@ class SessionManager:
         module_data = state.get("module_data", {}) if isinstance(state.get("module_data"), dict) else {}
         locations = module_data.get("locations", {}) if isinstance(module_data.get("locations"), dict) else {}
         location_cfg = locations.get(target_key, {}) if isinstance(locations.get(target_key), dict) else {}
-        return self._build_first_entry_block_config(location_cfg)
+        entries = []
+        for eid, config in get_configs(module_data).items():
+            activation = config.get("activation", {})
+            if self.pursuit.active(state, eid) or target_key not in activation.get("on_enter", []):
+                continue
+            if not self.engine.evaluate(activation.get("when"), state):
+                continue
+            warning = self._build_first_entry_block_config(
+                {"first_entry_blocked": activation.get("first_entry_warning", {})}, entity=eid,
+            )
+            if warning:
+                entries.append(warning)
+        location_block = self._build_first_entry_block_config(location_cfg)
+        if location_block:
+            entries.append(location_block)
+        if len(entries) == 1:
+            return entries[0]
+        return {"entries": entries} if entries else {}
 
     def get_available_micro_scenes(self, session_id: str) -> Dict[str, Dict[str, Any]]:
         state = self.sessions.get(session_id)
@@ -519,28 +412,27 @@ class SessionManager:
                 "success": True,
                 "warning_only": True,
                 "micro_scene_id": micro_scene_id,
-                "message": warning_text or "你本能地停下了。再继续下去，只会触发更糟的后果。",
+                "message": warning_text,
             }
 
-        ending_id = str(
-            micro_scene.get("ending_on_reenter")
-            or micro_scene.get("ending_on_enter")
-            or ""
-        ).strip()
-        if ending_id:
-            self.trigger_ending(session_id, ending_id)
+        rhythm_result = {"world_changes": {}}
+        self.update_state(session_id, rhythm_result)
+        ending = self.resolve_turn_ending(session_id, rhythm_result, micro_scene_id=micro_scene_id)
+        if ending:
             return {
                 "success": True,
                 "ending_triggered": True,
                 "micro_scene_id": micro_scene_id,
-                "ending_id": ending_id,
-                "message": str(state.get("world_state", {}).get("flags", {}).get("ending_hardcoded_text") or "").strip(),
+                "ending_id": ending["ending_id"],
+                "message": ending["text"],
             }
 
+        message = str(micro_scene.get("description") or "").strip()
+        notes = " ".join(rhythm_result.get("effect_notes", []))
         return {
             "success": True,
             "micro_scene_id": micro_scene_id,
-            "message": str(micro_scene.get("first_enter_text") or micro_scene.get("description") or "").strip(),
+            "message": " ".join(part for part in (message, notes) if part),
         }
 
     def _find_awaiting_cooperative_handoff(self, state: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
@@ -568,78 +460,23 @@ class SessionManager:
             rendered = rendered.replace("{" + key + "}", str(value or ""))
         return rendered
 
-    def _get_primary_pursuer_message_from_state(
-        self,
-        state: Dict[str, Any],
-        key: str,
-        default: str,
-        **kwargs,
-    ) -> str:
-        module_data = (state or {}).get("module_data", {}) if isinstance(state, dict) else {}
-        settings = self._get_primary_pursuer_settings(module_data)
-        messages = settings.get("messages", {}) if isinstance(settings.get("messages"), dict) else {}
-        template = str(messages.get(key) or "").strip() or default
-        entity_name = self._get_primary_pursuer_name(module_data)
-        return self._render_text_template(template, entity_name=entity_name, **kwargs).strip()
-
-    def _get_primary_pursuer_warning_location(self, module_data: Dict[str, Any]) -> str:
-        settings = self._get_primary_pursuer_settings(module_data)
-        configured = str(settings.get("warning_location") or "").strip()
-        if configured:
-            return configured
-        pursuer_name = self._get_primary_pursuer_name(module_data)
-        all_entities = get_module_all_entities(module_data)
-        pursuer_data = all_entities.get(pursuer_name, {}) if pursuer_name else {}
-        return str(pursuer_data.get("location") or "").strip()
-
-    def _build_default_influence_dimensions(self, module_data: Dict[str, Any] = None) -> Dict[str, Any]:
-        dims_cfg = (
-            (module_data or self.default_module_data or {})
-            .get("endings", {})
-            .get("influence_dimensions", {})
-            .get("dimensions", {})
-        )
-        if not isinstance(dims_cfg, dict) or not dims_cfg:
-            return {
-                "escape_success": False,
-                "ritual_destroyed": False,
-                "npc_together": False,
-                "truth_revealed": False,
-                "butler_gaze": False,
-                "san_remaining": 65,
-                "rounds_used": 0,
-            }
-        result = {}
-        for dim_name, dim_cfg in dims_cfg.items():
-            default_val = dim_cfg.get("default") if isinstance(dim_cfg, dict) else None
-            if default_val is None:
-                # infer type from name
-                if dim_name in {"san_remaining", "rounds_used"}:
-                    default_val = 0
-                else:
-                    default_val = False
-            result[dim_name] = default_val
-        return result
-
-    def _get_insane_ending_description(self, state: Dict[str, Any]) -> str:
-        module_data = (state or {}).get("module_data", {}) if isinstance(state, dict) else {}
-        ending_conditions = (
-            module_data.get("endings", {}).get("ending_conditions", {})
-            if isinstance(module_data.get("endings"), dict)
-            else {}
-        )
-        insane = ending_conditions.get("insane", {}) if isinstance(ending_conditions, dict) else {}
-        description = str(insane.get("description") or "").strip()
-        if description:
-            return description
-        return "疯狂结局：你永久疯狂了，彻底迷失在了这个世界，再也无人知晓你的下落。"
+    def _build_default_influence_dimensions(self, module_data: Dict[str, Any]) -> Dict[str, Any]:
+        dims_cfg = ((module_data or {}).get("endings") or {}).get("influence_dimensions", {}).get("dimensions", {})
+        if not isinstance(dims_cfg, dict):
+            return {}
+        return {
+            name: copy.deepcopy(cfg.get("default")) if isinstance(cfg, dict) else None
+            for name, cfg in dims_cfg.items()
+        }
 
     def _ensure_runtime_defaults(self, state: Dict[str, Any], module_data: Dict[str, Any] = None):
         if not isinstance(state, dict):
             return
 
-        module_data = module_data or state.get("module_data") or self.default_module_data
+        module_data = module_data or state.get("module_data") or {}
         world_state = state.setdefault("world_state", {})
+        if not isinstance(world_state.get("ext"), dict):
+            world_state["ext"] = {}
         npc_states = world_state.setdefault("npcs", {})
         follow_arrival_seen = world_state.setdefault("follow_arrival_seen", {})
         if not isinstance(follow_arrival_seen, dict):
@@ -663,8 +500,7 @@ class SessionManager:
             normalized_follow_seen[str(npc_name)] = cleaned
         world_state["follow_arrival_seen"] = normalized_follow_seen
         module_npcs_map = get_module_all_entities(module_data) if isinstance(module_data, dict) else {}
-        friendly_npcs = set(get_module_npcs(module_data).keys()) if isinstance(module_data, dict) else set()
-        primary_pursuer_name = self._get_primary_pursuer_name(module_data)
+        pursuit_configs = get_configs(module_data)
 
         for npc_name, npc_data in module_npcs_map.items():
             runtime_state = npc_states.setdefault(npc_name, {})
@@ -680,18 +516,10 @@ class SessionManager:
             if initial_location:
                 runtime_state.setdefault("location", initial_location)
             self._sync_single_npc_runtime_state(runtime_state, npc_data)
-            if primary_pursuer_name and npc_name == primary_pursuer_name:
-                chase_state = runtime_state.setdefault("chase_state", {})
-                if not isinstance(chase_state, dict):
-                    chase_state = {}
-                    runtime_state["chase_state"] = chase_state
-                for key, value in self._build_default_butler_chase_state().items():
-                    chase_state.setdefault(key, value)
+            if npc_name in pursuit_configs and not isinstance(runtime_state.get("chase_state"), dict):
+                runtime_state["chase_state"] = default_chase_state()
 
-        _mod = state.get("module_data")
-        influence = state.setdefault("influence_dimensions", self._build_default_influence_dimensions(_mod))
-        for key, value in self._build_default_influence_dimensions(_mod).items():
-            influence.setdefault(key, value)
+        self.pursuit.ensure_state(state)
         self._sync_influence_dimensions(state)
 
     def _sync_influence_dimensions(self, state: Dict[str, Any]):
@@ -707,185 +535,71 @@ class SessionManager:
         if not isinstance(dim_configs, dict):
             return
 
-        player = state.setdefault("player", {})
-        world_state = state.setdefault("world_state", {})
-        flags = world_state.setdefault("flags", {})
-        npc_states = world_state.get("npcs", {}) if isinstance(world_state.get("npcs"), dict) else {}
-        current_location = str(state.get("current_location") or "").strip()
-
         for dim_name, dim_cfg in dim_configs.items():
-            if not isinstance(dim_cfg, dict):
+            if not isinstance(dim_cfg, dict) or "source" not in dim_cfg:
                 continue
             default = dim_cfg.get("default")
-            source = str(dim_cfg.get("source") or "").strip()
-
-            if source == "player.san":
-                influence[dim_name] = int(player.get("san", 0) or 0)
-            elif source == "round_count":
-                influence[dim_name] = int(state.get("round_count", 0) or 0)
-            elif source == "npc_same_location":
-                # 检查是否有同伴NPC在同一位置
-                module_npcs = get_module_npcs(_mod)
-                together = False
-                for npc_name, npc_cfg in module_npcs.items():
-                    if not isinstance(npc_cfg, dict) or not isinstance(npc_cfg.get("companion"), dict):
-                        continue
-                    runtime = npc_states.get(npc_name, {})
-                    npc_location = str((runtime or {}).get("location") or npc_cfg.get("location") or "").strip()
-                    if current_location and npc_location == current_location:
-                        together = True
-                        break
-                influence[dim_name] = bool(flags.get(dim_name, together))
-            elif source.startswith("npc_runtime."):
-                # 通用NPC运行时字段读取: npc_runtime.NPC名.字段名
-                parts = source.split(".", 2)
-                if len(parts) == 3:
-                    npc_name, field = parts[1], parts[2]
-                    runtime = npc_states.get(npc_name, {})
-                    raw = (runtime or {}).get(field, default)
-                    try:
-                        influence[dim_name] = float(raw) if isinstance(default, (int, float)) else raw
-                    except (ValueError, TypeError):
-                        influence[dim_name] = default
-            elif source.startswith("flags."):
-                flag_name = source[6:]
-                influence[dim_name] = bool(flags.get(flag_name, default))
-            elif isinstance(default, bool):
-                # bool 类型：走 equivalent_flags/clues/inventory 解析
-                influence[dim_name] = self._resolve_bool_influence_dim(state, dim_name)
-            # 无 source 且非 bool：保持 default 或已有值
-
-    def _get_butler_runtime_state(self, state: Dict[str, Any]) -> Dict[str, Any]:
-        self._ensure_runtime_defaults(state)
-        npc_states = state.setdefault("world_state", {}).setdefault("npcs", {})
-        pursuer_name = self._get_primary_pursuer_name_from_state(state)
-        if not pursuer_name:
-            return {}
-        return npc_states.setdefault(pursuer_name, {})
-
-    def get_butler_state(self, session_id: str) -> Dict[str, Any]:
-        state = self.sessions.get(session_id)
-        if not state:
-            return {}
-        return copy.deepcopy(self._get_butler_runtime_state(state))
-
-    def is_butler_active(self, session_id: str) -> bool:
-        state = self.sessions.get(session_id)
-        if not state:
-            return False
-        chase_state = self._get_butler_runtime_state(state).get("chase_state", {})
-        return bool(chase_state.get("active"))
-
-    def get_butler_location(self, session_id: str) -> str:
-        state = self.sessions.get(session_id)
-        if not state:
-            return ""
-        butler_state = self._get_butler_runtime_state(state)
-        return str(butler_state.get("location") or "").strip()
-
-    def _get_butler_guard_room_from_state(self, state: Dict[str, Any]) -> str:
-        if not isinstance(state, dict):
-            return ""
-        butler_state = self._get_butler_runtime_state(state)
-        chase_state = butler_state.get("chase_state", {})
-        if not isinstance(chase_state, dict) or not chase_state.get("active"):
-            return ""
-        if str(chase_state.get("status") or "").strip() != "blocked":
-            return ""
-        return str(chase_state.get("blocked_at") or butler_state.get("location") or "").strip()
-
-    def get_butler_guard_room(self, session_id: str) -> str:
-        state = self.sessions.get(session_id)
-        return self._get_butler_guard_room_from_state(state)
-
-    def _get_butler_contact_location_from_state(self, state: Dict[str, Any]) -> str:
-        if not isinstance(state, dict):
-            return ""
-        butler_state = self._get_butler_runtime_state(state)
-        chase_state = butler_state.get("chase_state", {})
-        if not isinstance(chase_state, dict) or not chase_state.get("active"):
-            return ""
-        if str(chase_state.get("status") or "").strip() == "blocked":
-            return ""
-        return str(butler_state.get("location") or "").strip()
-
-    def get_butler_contact_location(self, session_id: str) -> str:
-        state = self.sessions.get(session_id)
-        return self._get_butler_contact_location_from_state(state)
-
-    def _classify_butler_door_transition(self, state: Dict[str, Any], current: str, target: str) -> str | None:
-        guard_room = self._get_butler_guard_room_from_state(state)
-        if not guard_room or not current or not target or current == target:
-            return None
-        if current == guard_room:
-            return "exit_guarded_room"
-        if target == guard_room:
-            return "enter_guarded_room"
-        return None
-
-    def get_butler_chase_context(self, session_id: str) -> Dict[str, Any]:
-        state = self.sessions.get(session_id)
-        if not state:
-            return {}
-        return self.build_butler_chase_context(state)
-
-    def build_butler_chase_context(self, state: Dict[str, Any]) -> Dict[str, Any]:
-        if not isinstance(state, dict):
-            return {}
-
-        module_data = (state or {}).get("module_data", {}) if isinstance(state, dict) else {}
-        pursuer_settings = self._get_primary_pursuer_settings(module_data)
-        pursuer_name = self._get_primary_pursuer_name(module_data)
-        butler_state = self._get_butler_runtime_state(state)
-        chase_state = butler_state.get("chase_state", {})
-        if not isinstance(chase_state, dict):
-            chase_state = self._build_default_butler_chase_state()
-
-        current_location = str(state.get("current_location") or "").strip()
-        butler_location = str(butler_state.get("location") or "").strip()
-        blocked_at = self._get_butler_guard_room_from_state(state)
-        contact_location = self._get_butler_contact_location_from_state(state)
-        target = chase_state.get("target")
-
-        relation = "unknown"
-        if butler_location and current_location:
-            if contact_location and contact_location == current_location:
-                relation = "same_room"
-            elif blocked_at and blocked_at == current_location:
-                relation = "blocked_outside_current_room"
+            value = self.engine.value(dim_cfg["source"], state)
+            if isinstance(default, bool):
+                influence[dim_name] = bool(value)
+            elif isinstance(default, (int, float)) and not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+                influence[dim_name] = default
             else:
-                relation = "separate_rooms"
+                influence[dim_name] = default if value is None else value
 
-        return {
-            "active": bool(chase_state.get("active")),
-            "status": str(chase_state.get("status") or "idle"),
-            "target": target,
-            "entity_name": pursuer_name or None,
-            "butler_location": butler_location or None,
-            "entity_location": butler_location or None,
-            "contact_location": contact_location or None,
-            "player_location": current_location or None,
-            "guard_room": blocked_at or None,
-            "blocked_at": blocked_at or None,
-            "last_target_location": chase_state.get("last_target_location"),
-            "same_location_rounds": int(chase_state.get("same_location_rounds", 0) or 0),
-            "player_relation": relation,
-        }
-
-    def is_player_with_active_butler(self, session_id: str) -> bool:
+    def is_pursuit_active(self, session_id: str, eid: str = None) -> bool:
         state = self.sessions.get(session_id)
-        if not state or not self.is_butler_active(session_id):
-            return False
-        return state.get("current_location") == self.get_butler_contact_location(session_id)
+        return bool(state) and self.pursuit.active(state, eid)
 
-    def should_use_butler_arrival_judgement(self, session_id: str, target_key: str) -> bool:
+    def get_pursuit_contexts(self, session_id: str) -> Dict[str, Any]:
         state = self.sessions.get(session_id)
-        if not state or self.is_butler_active(session_id):
-            return False
-        if target_key != self.get_butler_location(session_id):
-            return False
-        warning_location = self._get_primary_pursuer_warning_location(self.get_module_data(session_id))
-        return bool(target_key) and target_key == warning_location
+        return copy.deepcopy(self.pursuit.contexts(state)) if state else {}
+
+    def evaluate_pursuit_activation(self, session_id: str, target_location: str = None, player_input: str = "") -> Dict[str, Any]:
+        state = self.sessions.get(session_id)
+        if not state:
+            return {}
+        return self.pursuit.activation_changes(state, target_location, player_input)
+
+    def _task_target_entities(self, state: Dict[str, Any], task: Dict[str, Any]) -> List[str]:
+        target = str(task.get("target_entity") or "").strip()
+        if target:
+            return [target]
+        if "target_entities" in task:
+            return list(dict.fromkeys(task["target_entities"]))
+        return [eid for eid in get_configs(state.get("module_data", {})) if self.pursuit.active(state, eid)]
+
+    def _retarget_pursuers(self, state: Dict[str, Any], entities: List[str], target: str, *,
+                           status: str = "alerted", activation_round=None,
+                           target_location: str = None, location: str = None) -> Dict[str, Any]:
+        self.pursuit.ensure_state(state)
+        configs = get_configs(state.get("module_data", {}))
+        changes = {}
+        for eid in entities:
+            if self._current_ending(state):
+                break
+            if eid not in configs:
+                continue
+            if not self.pursuit.active(state, eid):
+                ending = self._consume_turn_result(state, self.pursuit.apply_actions(state, [
+                    {"entity": eid, "action": "activate"}
+                ]))
+                if ending:
+                    break
+            runtime = state["world_state"]["npcs"][eid]
+            chase = runtime["chase_state"]
+            chase.update({
+                "active": True, "status": status, "target": target,
+                "activation_round": activation_round, "same_location_rounds": 0,
+                "blocked_at": None,
+                "last_target_location": target_location or self._resolve_entity_location_from_state(state, target),
+            })
+            if location:
+                runtime["location"] = location
+            changes = self._merge_runtime_changes(changes, {
+                "npc_updates": {eid: {"location": runtime.get("location", ""), "chase_state": copy.deepcopy(chase)}}
+            })
+        return changes
 
     def _resolve_entity_location_from_state(self, state: Dict[str, Any], entity_name: str) -> str:
         if not isinstance(state, dict):
@@ -957,6 +671,8 @@ class SessionManager:
         changes: Dict[str, Any] = {}
 
         for npc_name, npc_cfg in module_npcs.items():
+            if self._current_ending(state):
+                break
             npc_runtime = npc_states.get(npc_name, {})
             if not isinstance(npc_runtime, dict):
                 continue
@@ -988,7 +704,8 @@ class SessionManager:
                 continue
 
             destination = str(task.get("destination") or "").strip()
-            target_entity = str(task.get("target_entity") or "").strip()
+            target_entities = self._task_target_entities(state, task)
+            task["target_entities"] = target_entities
             current_location = str(npc_runtime.get("location") or "").strip()
             if not destination or destination not in module_data.get("locations", {}):
                 continue
@@ -1000,23 +717,23 @@ class SessionManager:
                     npc_runtime["location"] = next_location
                     changes = self._merge_runtime_changes(changes, {"npc_locations": {npc_name: next_location}})
 
-            if target_entity:
-                primary_pursuer = self._get_primary_pursuer_name_from_state(state)
-                if target_entity == primary_pursuer:
-                    pursuer_state = self._get_butler_runtime_state(state)
-                    chase_state = pursuer_state.setdefault("chase_state", self._build_default_butler_chase_state())
-                    chase_state["active"] = True
-                    if chase_state.get("status") == "blocked":
-                        chase_state["status"] = "pursuing"
-                        chase_state["activation_round"] = None
-                        chase_state["same_location_rounds"] = 0
-                        chase_state.pop("blocked_at", None)
-                    else:
-                        chase_state["status"] = "alerted"
-                    chase_state["target"] = npc_name
+            pursuit_configs = get_configs(module_data)
+            for target_entity in target_entities:
+                if self._current_ending(state):
+                    break
+                if target_entity in pursuit_configs:
+                    chase = npc_states[target_entity]["chase_state"]
+                    if not chase.get("active") or chase.get("status") == "blocked" or chase.get("target") != npc_name:
+                        changes = self._merge_runtime_changes(changes, self._retarget_pursuers(
+                            state, [target_entity], npc_name,
+                            status="pursuing" if chase.get("status") == "blocked" else "alerted",
+                        ))
                 else:
-                    target_runtime = npc_states.get(target_entity, {})
+                    target_runtime = npc_states.get(target_entity)
                     if isinstance(target_runtime, dict):
+                        follow_task = target_runtime.get("companion_task", {})
+                        if target_runtime.get("companion_mode") == "follow" and follow_task.get("target_entity") == npc_name:
+                            continue
                         target_runtime["companion_mode"] = "follow"
                         target_runtime["companion_state"] = "follow"
                         target_runtime["companion_task"] = {
@@ -1025,122 +742,72 @@ class SessionManager:
                             "lag": max(0, int(task.get("target_follow_lag", 1) or 1)),
                             "last_target_location": None,
                         }
+                        changes = self._merge_runtime_changes(changes, {
+                            "npc_updates": {target_entity: {
+                                "companion_mode": "follow", "companion_state": "follow",
+                                "companion_task": copy.deepcopy(target_runtime["companion_task"]),
+                            }}
+                        })
 
         return changes
 
     def _finalize_companion_tasks(self, state: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(state, dict):
             return {}
-
+        module_data = state.get("module_data", {})
+        configs = get_configs(module_data)
         npc_states = state.get("world_state", {}).get("npcs", {})
         changes: Dict[str, Any] = {}
-        primary_pursuer = self._get_primary_pursuer_name_from_state(state)
-
         for npc_name, npc_runtime in npc_states.items():
-            if not isinstance(npc_runtime, dict):
-                continue
-            if str(npc_runtime.get("companion_mode") or "") != "bait":
+            if not isinstance(npc_runtime, dict) or npc_runtime.get("companion_mode") != "bait":
                 continue
             task = npc_runtime.get("companion_task", {})
             if not isinstance(task, dict):
                 continue
             destination = str(task.get("destination") or "").strip()
-            target_entity = str(task.get("target_entity") or "").strip()
-            if not destination or not target_entity:
+            targets = self._task_target_entities(state, task)
+            if not destination or not targets or npc_runtime.get("location") != destination:
                 continue
-
-            target_reached = False
-            if target_entity == primary_pursuer:
-                pursuer_state = self._get_butler_runtime_state(state)
-                chase_state = pursuer_state.get("chase_state", {})
-                target_reached = (
-                    str(pursuer_state.get("location") or "").strip() == destination
-                    or str(chase_state.get("blocked_at") or "").strip() == destination
-                )
-            else:
-                target_reached = self._resolve_entity_location_from_state(state, target_entity) == destination
-
-            if not target_reached:
+            if not all(
+                self._resolve_entity_location_from_state(state, eid) == destination
+                or (eid in configs and npc_states[eid]["chase_state"].get("blocked_at") == destination)
+                for eid in targets
+            ):
                 continue
-
             npc_runtime["companion_mode"] = str(task.get("on_complete_self") or "wait").strip() or "wait"
             npc_runtime["companion_state"] = npc_runtime["companion_mode"]
             npc_runtime["companion_task"] = {}
-            changes = self._merge_runtime_changes(changes, {
-                "npc_updates": {
-                    npc_name: {
-                        "companion_mode": npc_runtime["companion_mode"],
-                        "companion_state": npc_runtime["companion_state"],
-                        "companion_task": {},
-                    }
-                }
-            })
-
-            target_runtime = npc_states.get(target_entity, {})
-            if target_entity != primary_pursuer and isinstance(target_runtime, dict):
-                target_runtime["companion_mode"] = str(task.get("on_complete_target") or "wait").strip() or "wait"
-                target_runtime["companion_state"] = target_runtime["companion_mode"]
-                target_runtime["companion_task"] = {}
-                changes = self._merge_runtime_changes(changes, {
-                    "npc_updates": {
-                        target_entity: {
-                            "companion_mode": target_runtime["companion_mode"],
-                            "companion_state": target_runtime["companion_state"],
-                            "companion_task": {},
-                        }
-                    }
-                })
-
-            if target_entity == primary_pursuer:
-                pursuer_state = self._get_butler_runtime_state(state)
-                chase_state = pursuer_state.setdefault("chase_state", self._build_default_butler_chase_state())
-                chase_state["activation_round"] = None
-                chase_state["last_target_location"] = destination
-                chase_state["same_location_rounds"] = 0
-                destination_data = state.get("module_data", {}).get("locations", {}).get(destination, {})
-                if isinstance(destination_data, dict) and destination_data.get("has_door"):
-                    pursuer_state["location"] = destination
-                    chase_state["active"] = True
-                    chase_state["status"] = "blocked"
-                    chase_state["target"] = None
-                    chase_state["blocked_at"] = destination
-                    changes = self._merge_runtime_changes(changes, {
-                        "npc_updates": {
-                            primary_pursuer: {
-                                "location": destination,
-                                "chase_state": {
-                                    "active": True,
-                                    "status": "blocked",
-                                    "target": None,
-                                    "activation_round": None,
-                                    "last_target_location": destination,
-                                    "same_location_rounds": 0,
-                                    "blocked_at": destination,
-                                },
-                            }
-                        }
-                    })
+            changes = self._merge_runtime_changes(changes, {"npc_updates": {npc_name: {
+                "companion_mode": npc_runtime["companion_mode"],
+                "companion_state": npc_runtime["companion_state"], "companion_task": {},
+            }}})
+            for eid in targets:
+                runtime = npc_states.get(eid)
+                if not isinstance(runtime, dict):
+                    continue
+                if eid in configs:
+                    has_door = module_data.get("locations", {}).get(destination, {}).get("has_door")
+                    if has_door and configs[eid].get("door_blocks", True):
+                        runtime["location"] = destination
+                        runtime["chase_state"].update({
+                            "active": True, "status": "blocked", "target": None,
+                            "activation_round": None, "last_target_location": destination,
+                            "same_location_rounds": 0, "blocked_at": destination,
+                        })
+                    else:
+                        self._consume_turn_result(state, self.pursuit.apply_actions(state, [
+                            {"entity": eid, "action": "deactivate"}
+                        ]))
+                    update = {"location": runtime.get("location", ""), "chase_state": copy.deepcopy(runtime["chase_state"])}
                 else:
-                    chase_state["active"] = False
-                    chase_state["status"] = "waiting"
-                    chase_state["target"] = None
-                    chase_state["blocked_at"] = None
-                    changes = self._merge_runtime_changes(changes, {
-                        "npc_updates": {
-                            primary_pursuer: {
-                                "chase_state": {
-                                    "active": False,
-                                    "status": "waiting",
-                                    "target": None,
-                                    "activation_round": None,
-                                    "last_target_location": destination,
-                                    "same_location_rounds": 0,
-                                    "blocked_at": None,
-                                }
-                            }
-                        }
-                    })
-
+                    runtime["companion_mode"] = str(task.get("on_complete_target") or "wait").strip() or "wait"
+                    runtime["companion_state"] = runtime["companion_mode"]
+                    runtime["companion_task"] = {}
+                    update = {
+                        "companion_mode": runtime["companion_mode"],
+                        "companion_state": runtime["companion_state"], "companion_task": {},
+                    }
+                changes = self._merge_runtime_changes(changes, {"npc_updates": {eid: update}})
         return changes
 
     def start_preset_task(self, session_id: str, npc_name: str, task_id: str) -> Dict[str, Any]:
@@ -1210,6 +877,7 @@ class SessionManager:
                 "status": "running",
                 "phase": "scheduled",
                 "staging_location": str(task_cfg.get("staging_location") or "").strip(),
+                "target_entities": self._task_target_entities(state, task_cfg),
                 "return_to": str(failure_cfg.get("return_to") or current_location).strip() or current_location,
                 "started_round": started_round,
             }
@@ -1222,29 +890,13 @@ class SessionManager:
             npc_state["companion_state"] = "wait"
             npc_state["companion_task"] = {}
             npc_state["preset_task"] = {}
-            # 管家 target 转为 NPC
-            primary_pursuer = self._get_primary_pursuer_name_from_state(state)
-            decoy_changes: Dict[str, Any] = {}
-            if primary_pursuer:
-                pursuer_state = self._get_butler_runtime_state(state)
-                chase_state = pursuer_state.setdefault("chase_state", self._build_default_butler_chase_state())
-                chase_state["active"] = True
-                chase_state["status"] = "alerted"
-                chase_state["target"] = npc_name
-                chase_state["activation_round"] = None
-                chase_state["same_location_rounds"] = 0
-                chase_state["blocked_at"] = None
-                chase_state["last_target_location"] = staging_location or str(pursuer_state.get("location") or "").strip()
-                if staging_location:
-                    pursuer_state["location"] = staging_location
-                decoy_changes = self._merge_runtime_changes(decoy_changes, {
-                    "npc_updates": {
-                        primary_pursuer: {
-                            "location": staging_location,
-                            "chase_state": copy.deepcopy(chase_state),
-                        }
-                    }
-                })
+            target_entities = self._task_target_entities(state, task_cfg)
+            decoy_changes = self._retarget_pursuers(
+                state, target_entities, npc_name, target_location=staging_location,
+                location=staging_location,
+            )
+            if self._current_ending(state):
+                return {"success": True, "task_id": task_id, "preset_task": {}, "changes": decoy_changes, "ending_triggered": True}
             # set_flags
             on_complete_cfg = task_cfg.get("on_complete", {}) if isinstance(task_cfg.get("on_complete"), dict) else {}
             set_flags = on_complete_cfg.get("set_flags", {}) if isinstance(on_complete_cfg.get("set_flags"), dict) else {}
@@ -1312,6 +964,8 @@ class SessionManager:
         changes: Dict[str, Any] = {}
 
         for npc_name, npc_runtime in npc_states.items():
+            if self._current_ending(state):
+                break
             if not isinstance(npc_runtime, dict):
                 continue
             preset_task = npc_runtime.get("preset_task", {})
@@ -1418,35 +1072,11 @@ class SessionManager:
                     },
                 )
 
-                primary_pursuer = self._get_primary_pursuer_name_from_state(state)
-                if primary_pursuer:
-                    pursuer_state = self._get_butler_runtime_state(state)
-                    chase_state = pursuer_state.setdefault("chase_state", self._build_default_butler_chase_state())
-                    chase_state["active"] = True
-                    chase_state["status"] = "alerted"
-                    chase_state["target"] = npc_name
-                    chase_state["activation_round"] = None
-                    chase_state["same_location_rounds"] = 0
-                    chase_state["blocked_at"] = None
-                    chase_state["last_target_location"] = staging_location or str(pursuer_state.get("location") or "").strip()
-                    changes = self._merge_runtime_changes(
-                        changes,
-                        {
-                            "npc_updates": {
-                                primary_pursuer: {
-                                    "chase_state": {
-                                        "active": True,
-                                        "status": "alerted",
-                                        "target": npc_name,
-                                        "activation_round": None,
-                                        "same_location_rounds": 0,
-                                        "blocked_at": None,
-                                        "last_target_location": chase_state.get("last_target_location"),
-                                    }
-                                }
-                            }
-                        },
-                    )
+                target_entities = self._task_target_entities(state, preset_task)
+                preset_task["target_entities"] = target_entities
+                changes = self._merge_runtime_changes(changes, self._retarget_pursuers(
+                    state, target_entities, npc_name, target_location=staging_location,
+                ))
 
         return changes
 
@@ -1494,35 +1124,14 @@ class SessionManager:
                 },
             )
 
-            primary_pursuer = self._get_primary_pursuer_name_from_state(state)
-            if primary_pursuer:
-                pursuer_state = self._get_butler_runtime_state(state)
-                chase_state = pursuer_state.setdefault("chase_state", self._build_default_butler_chase_state())
-                chase_state["active"] = True
-                chase_state["status"] = "pursuing"
-                chase_state["target"] = "player"
-                chase_state["activation_round"] = current_round
-                chase_state["same_location_rounds"] = 0
-                chase_state["blocked_at"] = None
-                chase_state["last_target_location"] = str(state.get("current_location") or "").strip()
-                changes = self._merge_runtime_changes(
-                    changes,
-                    {
-                        "npc_updates": {
-                            primary_pursuer: {
-                                "chase_state": {
-                                    "active": True,
-                                    "status": "pursuing",
-                                    "target": "player",
-                                    "activation_round": current_round,
-                                    "same_location_rounds": 0,
-                                    "blocked_at": None,
-                                    "last_target_location": chase_state["last_target_location"],
-                                }
-                            }
-                        }
-                    },
-                )
+            target_entities = self._task_target_entities(state, preset_task)
+            changes = self._merge_runtime_changes(changes, self._retarget_pursuers(
+                state, target_entities, str(success_cfg.get("handoff_target") or "player").strip() or "player",
+                status="pursuing", activation_round=current_round,
+                target_location=str(state.get("current_location") or "").strip(),
+            ))
+            if self._current_ending(state):
+                return changes
 
             self._sync_single_npc_runtime_state(npc_runtime, module_entities.get(npc_name, {}))
             _note = str(success_cfg.get("movement_note") or "").strip()
@@ -1737,26 +1346,24 @@ class SessionManager:
             if current_target_location and lag == 0 and not awaiting_exit_release:
                 npc_state["location"] = current_target_location
         elif target_state == "bait":
-            target_entity = str(
-                payload.get("target_entity")
-                or self._get_primary_pursuer_name(module_data)
-                or ""
-            ).strip()
+            target_entities = self._task_target_entities(state, payload)
             destination = str(
                 payload.get("destination")
                 or payload.get("target_room")
                 or self._resolve_entity_location_from_state(state, npc_name)
                 or ""
             ).strip()
-            if not target_entity:
-                return {"success": False, "message": "诱饵任务缺少 target_entity"}
+            if not target_entities:
+                return {"success": False, "message": "诱饵任务没有可用目标"}
+            if any(eid not in get_module_all_entities(module_data) for eid in target_entities):
+                return {"success": False, "message": "诱饵任务目标实体无效"}
             if not destination:
                 return {"success": False, "message": "诱饵任务缺少 destination"}
             if destination not in module_data.get("locations", {}):
                 return {"success": False, "message": "诱饵任务目标地点无效"}
             task = {
                 "type": "bait",
-                "target_entity": target_entity,
+                "target_entities": target_entities,
                 "destination": destination,
                 "target_follow_lag": max(0, int(payload.get("target_follow_lag", 1) or 1)),
                 "complete_when": "target_reaches_destination",
@@ -1944,198 +1551,30 @@ class SessionManager:
             if target_location not in seen_locations:
                 seen_locations.append(target_location)
 
-    def execute_bait_action(self, session_id: str, bait_entity: str, target_room: str = None) -> Dict[str, Any]:
-        """兼容旧调用：默认将主要追逐威胁引到指定房间。"""
-        primary_pursuer = self._get_primary_pursuer_name(self.get_module_data(session_id))
-        if not primary_pursuer:
-            return {"success": False, "message": "当前模组没有主要追逐威胁"}
-        return self.set_companion_state(
-            session_id,
-            bait_entity,
-            "bait",
-            {
-                "target_entity": primary_pursuer,
-                "destination": target_room,
-                "target_follow_lag": 1,
-            },
-        )
-
-    def block_butler_with_current_room_door(self, session_id: str) -> Dict[str, Any]:
+    def block_pursuers_at_door(self, session_id: str) -> Dict[str, Any]:
         state = self.sessions.get(session_id)
         if not state:
-            return {"success": False, "message": "会话不存在"}
-        if not self.is_butler_active(session_id):
-            return {
-                "success": False,
-                "message": self._get_primary_pursuer_message_from_state(
-                    state,
-                    "not_pursuing",
-                    "{entity_name}当前没有在追逐你",
-                ),
-            }
-
-        module_data = self.get_module_data(session_id)
-        current_location = state.get("current_location")
-        room_data = module_data.get("locations", {}).get(current_location, {})
-        if not isinstance(room_data, dict) or not room_data.get("has_door"):
-            return {"success": False, "message": "这里没有门可以关上"}
-
-        butler_state = self._get_butler_runtime_state(state)
-        chase_state = butler_state.setdefault("chase_state", self._build_default_butler_chase_state())
-        if not isinstance(chase_state, dict):
-            chase_state = self._build_default_butler_chase_state()
-            butler_state["chase_state"] = chase_state
-
-        butler_state["location"] = current_location
-        chase_state["active"] = True
-        chase_state["status"] = "blocked"
-        chase_state["target"] = "player"
-        chase_state["blocked_at"] = current_location
-        chase_state["last_target_location"] = current_location
-        chase_state["same_location_rounds"] = 0
+            return {"success": False, "message": "会话不存在", "entities": []}
+        self._ensure_runtime_defaults(state)
+        blocked = self.pursuit.block_at_door(state)
         self._sync_influence_dimensions(state)
+        messages = [self.pursuit.message(state, eid, "door_blocked", "") for eid in blocked]
         return {
-            "success": True,
-            "blocked_at": current_location,
-            "message": self._get_primary_pursuer_message_from_state(
-                state,
-                "door_blocked_success",
-                "你及时关上了门，暂时把{entity_name}拦在了外面。",
-            ),
+            "success": bool(blocked),
+            "entities": blocked,
+            "blocked_at": state.get("current_location") if blocked else None,
+            "message": " ".join(text for text in messages if text),
         }
 
-    def unblock_butler(self, session_id: str, new_target: str = "player"):
-        """当新活物进入主要追逐威胁视野时，解除其 blocked 状态。"""
+    def capture_player(self, session_id: str, eid: str, reason: str) -> Dict[str, Any]:
         state = self.sessions.get(session_id)
-        if not state:
-            return
-        butler_state = self._get_butler_runtime_state(state)
-        chase_state = butler_state.get("chase_state", {})
-        if chase_state.get("status") == "blocked":
-            chase_state["status"] = "pursuing"
-            chase_state["target"] = new_target
-            chase_state["activation_round"] = None
-            chase_state["same_location_rounds"] = 0
-            chase_state.pop("blocked_at", None)
-
-    def has_butler_living_room_warning(self, session_id: str) -> bool:
-        state = self.sessions.get(session_id)
-        if not state:
-            return False
-        flags = state.get("world_state", {}).get("flags", {})
-        return bool(flags.get("butler_living_room_warning_shown"))
-
-    def should_activate_butler_on_entry(self, session_id: str, target_key: str) -> bool:
-        state = self.sessions.get(session_id)
-        if not state or self.is_butler_active(session_id):
-            return False
-        return bool(target_key) and target_key == self.get_butler_location(session_id)
-
-    def should_activate_butler_for_action(self, session_id: str, player_input: str) -> bool:
-        state = self.sessions.get(session_id)
-        if not state or self.is_butler_active(session_id):
-            return False
-        if state.get("current_location") != self.get_butler_location(session_id):
-            return False
-
-        text = str(player_input or "").strip()
-        if not text:
-            return False
-
-        direct_keywords = [
-            "深入客厅",
-            "进入客厅深处",
-            "往里走",
-            "继续深入",
-            "靠近",
-            "接近",
-            "逼近",
-            "走近",
-            "上前",
-            "往前",
-            "向前",
-            "深入",
-        ]
-        lowered = text.lower()
-        if any(keyword in text for keyword in direct_keywords):
-            return True
-        return any(keyword in lowered for keyword in ["move closer", "approach", "go deeper", "step forward"])
-
-    def build_butler_activation_changes(self, session_id: str, reason: str) -> Dict[str, Any]:
-        state = self.sessions.get(session_id)
-        if not state or self.is_butler_active(session_id):
+        if not state or state.get("world_state", {}).get("flags", {}).get("ending_phase"):
             return {}
-
-        pursuer_name = self._get_primary_pursuer_name_from_state(state)
-        if not pursuer_name:
+        config = get_configs(state.get("module_data", {})).get(eid)
+        if config is None:
             return {}
-        butler_location = self.get_butler_location(session_id)
-        current_location = state.get("current_location")
-        return {
-            "flags": {
-                "butler_activated": True,
-                "butler_activation_reason": reason,
-            },
-            "npc_updates": {
-                pursuer_name: {
-                    "location": butler_location or current_location,
-                    "chase_state": {
-                        "active": True,
-                        "status": "alerted",
-                        "target": "player",
-                        "activation_round": None,
-                        "last_target_location": current_location,
-                        "same_location_rounds": 0,
-                        "blocked_at": None,
-                    },
-                }
-            },
-        }
-
-    def _get_check_threshold(self, player_skill: int, difficulty: str) -> int:
-        difficulty = str(difficulty or "").strip()
-        if difficulty == "困难":
-            return max(1, player_skill // 2)
-        if difficulty == "极难":
-            return max(1, player_skill // 5)
-        return max(1, player_skill)
-
-    def _roll_skill_check(self, player_state: Dict[str, Any], skill_name: str, difficulty: str = "普通") -> Dict[str, Any]:
-        player_skill = int(player_state.get("skills", {}).get(skill_name, 0) or 0)
-        threshold = self._get_check_threshold(player_skill, difficulty)
-        roll = random.randint(1, 100)
-        success = roll <= threshold
-        return {
-            "check_type": "skill_check",
-            "skill": skill_name,
-            "difficulty": difficulty,
-            "player_skill": player_skill,
-            "threshold": threshold,
-            "roll": roll,
-            "success": success,
-            "critical_success": roll <= 5,
-            "critical_failure": roll >= 96,
-            "result_description": "成功" if success else "失败",
-        }
-
-    def _capture_player_by_butler_state(self, state: Dict[str, Any], reason: str):
-        if not isinstance(state, dict):
-            return
-        influence = state.setdefault("influence_dimensions", self._build_default_influence_dimensions())
-        influence["butler_gaze"] = True
-        world_flags = state.setdefault("world_state", {}).setdefault("flags", {})
-        world_flags["butler_capture_reason"] = reason
-        # Use two-phase ending: trigger first, conclude after LLM generates ending
-        hardcoded_text = self._get_ending_hardcoded_text(state, "insane", "butler_gaze")
-        self._trigger_ending_state(state, "insane", hardcoded_text)
-        self._sync_influence_dimensions(state)
-
-    def capture_player_by_butler(self, session_id: str, reason: str) -> Dict[str, Any]:
-        state = self.sessions.get(session_id)
-        if not state:
-            return {}
-        self._capture_player_by_butler_state(state, reason)
-        state["round_count"] = int(state.get("round_count", 0) or 0) + 1
+        result = self.engine.apply_effects(state, config.get("on_capture", {}).get("effects"))
+        self._consume_turn_result(state, result)
         self._sync_influence_dimensions(state)
         return copy.deepcopy(state)
 
@@ -2147,60 +1586,100 @@ class SessionManager:
         return bool(flags.get("game_over"))
 
     def get_game_over_message(self, session_id: str) -> str:
-        state = self.sessions.get(session_id)
-        if not state:
-            return "结局已触发。"
+        state = self.sessions.get(session_id) or {}
         flags = state.get("world_state", {}).get("flags", {})
-        return str(flags.get("ending_text") or self._get_insane_ending_description(state)).strip()
+        text = str(flags.get("ending_hardcoded_text") or "").strip()
+        return text or get_text(state.get("module_data"), "ending_fallback")
 
-    # ─── Two-phase ending system ───
+    # ─── 两阶段结局：triggered（展示固定文本，下一回合生成结局叙述）→ concluded ───
 
-    def _get_ending_hardcoded_text(self, state: Dict[str, Any], ending_id: str, sub_type: str = "") -> str:
-        """Get hardcoded ending text from module data."""
-        module_data = (state or {}).get("module_data", {}) if isinstance(state, dict) else {}
-        ending_conditions = (
-            module_data.get("endings", {}).get("ending_conditions", {})
-            if isinstance(module_data.get("endings"), dict)
-            else {}
-        )
-        ending = ending_conditions.get(ending_id, {}) if isinstance(ending_conditions, dict) else {}
+    def _get_ending_config(self, state: Dict[str, Any], ending_id: str) -> Dict[str, Any]:
+        module_data = (state or {}).get("module_data") or {}
+        ending_conditions = (module_data.get("endings") or {}).get("ending_conditions") or {}
+        ending = ending_conditions.get(ending_id) if isinstance(ending_conditions, dict) else None
+        return ending if isinstance(ending, dict) else {}
 
-        # Check for sub-type specific text (e.g., insane has butler_gaze vs san_zero)
-        if sub_type:
-            sub_text = str(ending.get(f"hardcoded_text_{sub_type}") or "").strip()
-            if sub_text:
-                return sub_text
+    def _get_ending_text(self, state: Dict[str, Any], ending_id: str, variant: str) -> str:
+        ending = self._get_ending_config(state, ending_id)
+        variants = ending.get("variants") if isinstance(ending.get("variants"), dict) else {}
+        for key in (variant, "default"):
+            text = str((variants.get(key) or {}).get("hardcoded_text") or "").strip()
+            if text:
+                return text
+        return str(ending.get("description") or "").strip() or get_text(state.get("module_data"), "ending_fallback")
 
-        # Check for general hardcoded_text
-        text = str(ending.get("hardcoded_text") or "").strip()
-        if text:
-            return text
+    def _current_ending(self, state: Dict[str, Any]) -> Dict[str, Any]:
+        flags = state.get("world_state", {}).get("flags", {})
+        if not flags.get("ending_phase"):
+            return None
+        return {
+            "ending_id": flags.get("ending_id"),
+            "variant": flags.get("ending_variant") or "default",
+            "text": flags.get("ending_hardcoded_text") or get_text(state.get("module_data"), "ending_fallback"),
+        }
 
-        # Fallback to description
-        return str(ending.get("description") or "结局已触发。").strip()
+    def _consume_turn_result(self, state: Dict[str, Any], result, notes: List[str] = None) -> Dict[str, Any]:
+        """统一处理效果、行为和 hook 的返回值；结局先到先得，不重复发出 hook。"""
+        note_sink = notes if notes is not None else state.setdefault("effect_notes", [])
+        if result is not None:
+            note_sink.extend(getattr(result, "notes", []) or [])
+            self._start_requested_ending(state, result)
+            if not self._current_ending(state):
+                actions = getattr(result, "pursuit_actions", []) or []
+                if actions:
+                    self._consume_turn_result(state, self.pursuit.apply_actions(state, actions), note_sink)
+            if not self._current_ending(state):
+                for event in getattr(result, "events", []) or []:
+                    if event.get("event") == "pursuer_capture":
+                        data = event.get("data", event)
+                        self.capture_player(state["session_id"], data["entity"], data.get("reason", ""))
+                    if self._current_ending(state):
+                        break
+        pending_notes = state.get("effect_notes", [])
+        if pending_notes is not note_sink:
+            note_sink.extend(pending_notes)
+            pending_notes.clear()
+        return self._current_ending(state)
 
-    def _trigger_ending_state(self, state: Dict[str, Any], ending_id: str, hardcoded_text: str):
-        """Phase 1: Set ending_phase to 'triggered'. Game is NOT over yet - allows one more LLM call."""
-        if not isinstance(state, dict):
-            return
+    def _start_ending(self, state: Dict[str, Any], ending_id: str, variant: str = "default") -> Dict[str, Any]:
+        """进入结局阶段一；已有请求（包括 before_ending 期间）不可被后续来源覆盖。"""
+        if not isinstance(state, dict) or not ending_id:
+            return None
         world_flags = state.setdefault("world_state", {}).setdefault("flags", {})
-        world_flags["ending_phase"] = "triggered"
-        world_flags["ending_id"] = ending_id
-        world_flags["ending_hardcoded_text"] = hardcoded_text
-        # Do NOT set game_over here - that happens in conclude
-
-    def trigger_ending(self, session_id: str, ending_id: str, sub_type: str = "") -> str:
-        """Trigger an ending (phase 1). Returns the hardcoded text to display."""
-        state = self.sessions.get(session_id)
-        if not state:
-            return "结局已触发。"
-        hardcoded_text = self._get_ending_hardcoded_text(state, ending_id, sub_type)
-        self._trigger_ending_state(state, ending_id, hardcoded_text)
+        state_key = id(state)
+        if world_flags.get("ending_phase") or state_key in self._ending_in_progress:
+            return None
+        variant = str(variant or "default")
+        self._ending_in_progress.add(state_key)
+        try:
+            self._consume_turn_result(state, self.engine.emit(
+                "before_ending", state, {"ending_id": ending_id, "variant": variant},
+            ))
+            effects = self._get_ending_config(state, ending_id).get("effects")
+            if effects:
+                self._consume_turn_result(state, self.engine.apply_effects(state, effects))
+            text = self._get_ending_text(state, ending_id, variant)
+            world_flags["ending_phase"] = "triggered"
+            world_flags["ending_id"] = ending_id
+            world_flags["ending_variant"] = variant
+            world_flags["ending_hardcoded_text"] = text
+        finally:
+            self._ending_in_progress.discard(state_key)
         self._sync_influence_dimensions(state)
-        return hardcoded_text
+        return {"ending_id": ending_id, "variant": variant, "text": text}
+
+    def _start_requested_ending(self, state: Dict[str, Any], turn_result) -> Dict[str, Any]:
+        request = getattr(turn_result, "ending", None)
+        if not request:
+            return None
+        return self._start_ending(state, request["id"], request.get("variant") or "default")
+
+    def trigger_ending(self, session_id: str, ending_id: str, variant: str = "default") -> str:
+        state = self.sessions.get(session_id)
+        ending = self._start_ending(state, ending_id, variant) if state else None
+        return ending["text"] if ending else ""
 
     def conclude_ending(self, session_id: str):
-        """Phase 2: Conclude the ending. Sets game_over = True."""
         state = self.sessions.get(session_id)
         if not state:
             return
@@ -2209,7 +1688,6 @@ class SessionManager:
         world_flags["game_over"] = True
 
     def allows_epilogue(self, session_id: str) -> bool:
-        """Check if current ending allows post-ending free chat (epilogue)."""
         state = self.sessions.get(session_id)
         if not state:
             return False
@@ -2217,12 +1695,9 @@ class SessionManager:
         ending_id = flags.get("ending_id", "")
         if not ending_id or flags.get("ending_phase") != "concluded":
             return False
-        module_data = state.get("module_data", {})
-        ending_data = module_data.get("endings", {}).get("ending_conditions", {}).get(ending_id, {})
-        return bool(ending_data.get("allow_epilogue"))
+        return bool(self._get_ending_config(state, ending_id).get("allow_epilogue"))
 
     def is_ending_triggered(self, session_id: str) -> bool:
-        """Check if an ending has been triggered but not yet concluded."""
         state = self.sessions.get(session_id)
         if not state:
             return False
@@ -2230,7 +1705,6 @@ class SessionManager:
         return flags.get("ending_phase") == "triggered"
 
     def get_ending_phase(self, session_id: str) -> str:
-        """Get current ending phase: None, 'triggered', or 'concluded'."""
         state = self.sessions.get(session_id)
         if not state:
             return None
@@ -2238,7 +1712,6 @@ class SessionManager:
         return flags.get("ending_phase") or None
 
     def get_ending_id(self, session_id: str) -> str:
-        """Get the current ending type identifier."""
         state = self.sessions.get(session_id)
         if not state:
             return None
@@ -2246,49 +1719,51 @@ class SessionManager:
         return flags.get("ending_id") or None
 
     def get_ending_display(self, session_id: str) -> dict:
-        """Get display_name and overlay_text for the current ending from module config."""
         state = self.sessions.get(session_id)
         if not state:
             return {}
         ending_id = (state.get("world_state", {}).get("flags", {}) or {}).get("ending_id", "")
         if not ending_id:
             return {}
-        module_data = state.get("module_data", {})
-        ending_data = module_data.get("endings", {}).get("ending_conditions", {}).get(ending_id, {})
+        ending_data = self._get_ending_config(state, ending_id)
         return {
             "display_name": ending_data.get("display_name", "结局"),
             "overlay_text": ending_data.get("overlay_text", "你的冒险到此结束了。"),
             "allow_epilogue": bool(ending_data.get("allow_epilogue")),
         }
 
+    def _build_companion_summaries(self, state: Dict[str, Any]) -> List[Dict[str, Any]]:
+        current_location = str(state.get("current_location") or "")
+        npc_states = state.get("world_state", {}).get("npcs", {})
+        npc_states = npc_states if isinstance(npc_states, dict) else {}
+        companions = []
+        for name, cfg in get_module_npcs(state.get("module_data", {})).items():
+            if not isinstance(cfg, dict) or not isinstance(cfg.get("companion"), dict):
+                continue
+            runtime = npc_states.get(name) if isinstance(npc_states.get(name), dict) else {}
+            location = str(runtime.get("location") or cfg.get("location") or "")
+            companions.append({
+                "name": name,
+                "trust_level": float(runtime.get("trust_level", 0) or 0),
+                "companion_mode": str(runtime.get("companion_mode") or ""),
+                "location": location,
+                "together": bool(current_location) and location == current_location,
+            })
+        return companions
+
     def get_ending_context(self, session_id: str) -> Dict[str, Any]:
-        """Build context for NarrativeAI ending generation."""
         state = self.sessions.get(session_id)
         if not state:
             return {}
         module_data = state.get("module_data", {})
         flags = state.get("world_state", {}).get("flags", {})
         ending_id = flags.get("ending_id", "")
-        endings = module_data.get("endings", {})
-        ending_conditions = endings.get("ending_conditions", {})
-        ending_data = ending_conditions.get(ending_id, {})
-        influence_dims = endings.get("influence_dimensions", {}).get("dimensions", {})
-
-        # 艾米莉同行信息（供逃脱结局后日谈使用）
-        npc_states = state.get("world_state", {}).get("npcs", {})
-        emily_state = npc_states.get("艾米莉", {}) if isinstance(npc_states, dict) else {}
-        emily_info = {
-            "trust_level": float(emily_state.get("trust_level", 0) or 0),
-            "companion_mode": str(emily_state.get("companion_mode") or ""),
-            "location": str(emily_state.get("location") or ""),
-            "together": (
-                str(emily_state.get("location") or "") == str(state.get("current_location") or "")
-                and str(emily_state.get("companion_mode") or "") == "follow"
-            ),
-        }
-
+        ending_data = self._get_ending_config(state, ending_id)
+        influence_dims = (module_data.get("endings") or {}).get("influence_dimensions", {}).get("dimensions", {})
         return {
             "ending_id": ending_id,
+            "variant": flags.get("ending_variant") or "default",
+            "display_name": ending_data.get("display_name", ""),
             "ending_description": ending_data.get("description", ""),
             "hardcoded_text": flags.get("ending_hardcoded_text", ""),
             "influence_dimensions": state.get("influence_dimensions", {}),
@@ -2298,141 +1773,30 @@ class SessionManager:
                 "hp": state.get("player", {}).get("hp", 0),
                 "inventory": state.get("player", {}).get("inventory", []),
             },
-            "emily_info": emily_info,
+            "companions": self._build_companion_summaries(state),
             "clues_found": state.get("world_state", {}).get("clues_found", []),
             "round_count": state.get("round_count", 0),
         }
-
-    def _normalize_ending_rule_list(self, values) -> List[str]:
-        if not isinstance(values, list):
-            return []
-        return [str(item or "").strip() for item in values if str(item or "").strip()]
-
-    def _get_ending_validation_config(self, state: Dict[str, Any], ending_id: str) -> Dict[str, Any]:
-        if not isinstance(state, dict) or not ending_id:
-            return {}
-        module_data = state.get("module_data", {})
-        endings = module_data.get("endings", {}) if isinstance(module_data.get("endings"), dict) else {}
-        ending_conditions = endings.get("ending_conditions", {}) if isinstance(endings.get("ending_conditions"), dict) else {}
-        ending_data = ending_conditions.get(ending_id, {}) if isinstance(ending_conditions.get(ending_id), dict) else {}
-        validation = ending_data.get("validation", {})
-        return validation if isinstance(validation, dict) else {}
-
-    def ending_requires_ai_request(self, session_id: str, ending_id: str) -> bool:
-        state = self.sessions.get(session_id)
-        if not state:
-            return False
-        validation = self._get_ending_validation_config(state, ending_id)
-        return bool(validation.get("require_ai_request"))
-
-    def _resolve_bool_influence_dim(self, state: Dict[str, Any], dim_name: str) -> bool:
-        """Read equivalent_flags/clues/inventory from module config to resolve a bool influence dimension."""
-        if not isinstance(state, dict):
-            return False
-        module_data = state.get("module_data") or self.default_module_data or {}
-        dim_cfg = (
-            module_data.get("endings", {})
-            .get("influence_dimensions", {})
-            .get("dimensions", {})
-            .get(dim_name, {})
-        )
-        world_state = state.get("world_state", {})
-        flags = world_state.get("flags", {}) if isinstance(world_state.get("flags"), dict) else {}
-        clues = world_state.get("clues_found", []) if isinstance(world_state.get("clues_found"), list) else []
-        inventory = state.get("player", {}).get("inventory", []) if isinstance(state.get("player", {}).get("inventory"), list) else []
-        influence = state.get("influence_dimensions", {})
-        if bool(influence.get(dim_name)):
-            return True
-        if bool(flags.get(dim_name)):
-            return True
-        if isinstance(dim_cfg, dict):
-            for alias in (dim_cfg.get("equivalent_flags") or []):
-                if flags.get(alias):
-                    return True
-            for alias in (dim_cfg.get("equivalent_clues") or []):
-                if alias in clues:
-                    return True
-            for alias in (dim_cfg.get("equivalent_inventory") or []):
-                if alias in inventory:
-                    return True
-        return False
-
-    def _is_effective_ritual_destroyed(self, state: Dict[str, Any]) -> bool:
-        return self._resolve_bool_influence_dim(state, "ritual_destroyed")
-
-
-    def _get_effective_npc_together(self, state: Dict[str, Any]) -> bool:
-        if not isinstance(state, dict):
-            return False
-        current_location = str(state.get("current_location") or "").strip()
-        module_npcs = get_module_npcs(state.get("module_data", {}))
-        npc_states = state.get("world_state", {}).get("npcs", {}) if isinstance(state.get("world_state", {}).get("npcs"), dict) else {}
-        for npc_name, npc_cfg in module_npcs.items():
-            if not isinstance(npc_cfg, dict) or not isinstance(npc_cfg.get("companion"), dict):
-                continue
-            runtime = npc_states.get(npc_name, {})
-            npc_location = str((runtime or {}).get("location") or npc_cfg.get("location") or "").strip()
-            if current_location and npc_location == current_location:
-                return True
-        return False
-
-    def _get_effective_ending_flag(self, state: Dict[str, Any], flag_name: str) -> bool:
-        if not isinstance(state, dict) or not flag_name:
-            return False
-        key = str(flag_name).strip()
-        world_state = state.get("world_state", {})
-        flags = world_state.get("flags", {}) if isinstance(world_state.get("flags"), dict) else {}
-        influence = state.get("influence_dimensions", {}) if isinstance(state.get("influence_dimensions"), dict) else {}
-        if key == "npc_together":
-            return bool(flags.get("npc_together")) or self._get_effective_npc_together(state) or bool(influence.get("npc_together"))
-        return self._resolve_bool_influence_dim(state, key)
 
     def validate_ending_request(self, session_id: str, ending_id: str) -> Dict[str, Any]:
         state = self.sessions.get(session_id)
         if not state:
             return {"valid": False, "errors": ["session_missing"], "ending_id": ending_id}
-        validation = self._get_ending_validation_config(state, ending_id)
-        if not validation:
-            return {"valid": True, "errors": [], "ending_id": ending_id}
+        ending = self._get_ending_config(state, ending_id)
+        if not ending:
+            return {"valid": False, "errors": ["unknown_ending"], "ending_id": ending_id}
+        validation = ending.get("validation") if isinstance(ending.get("validation"), dict) else {}
+        if not validation.get("require_ai_request"):
+            return {"valid": False, "errors": ["ending_not_ai_driven"], "ending_id": ending_id}
+        if "required" in validation and not self.engine.evaluate(validation["required"], state):
+            return {"valid": False, "errors": ["required_condition_not_met"], "ending_id": ending_id}
+        return {"valid": True, "errors": [], "ending_id": ending_id}
 
-        errors = []
-        required_flags = self._normalize_ending_rule_list(validation.get("required_flags"))
-        for flag_name in required_flags:
-            if not self._get_effective_ending_flag(state, flag_name):
-                errors.append(f"missing_flag:{flag_name}")
-
-        required_any_flags = self._normalize_ending_rule_list(validation.get("required_any_flags"))
-        if required_any_flags and not any(self._get_effective_ending_flag(state, flag_name) for flag_name in required_any_flags):
-            errors.append(f"missing_any_flag:{'|'.join(required_any_flags)}")
-
-        current_location = str(state.get("current_location") or "").strip()
-        required_locations = self._normalize_ending_rule_list(
-            validation.get("required_current_locations") or validation.get("required_player_locations") or validation.get("allowed_current_locations")
-        )
-        if required_locations and current_location not in required_locations:
-            errors.append(f"wrong_location:{current_location or 'unknown'}")
-
-        if bool(validation.get("require_npc_together")) and not self._get_effective_npc_together(state):
-            errors.append("npc_not_together")
-
-        return {"valid": not errors, "errors": errors, "ending_id": ending_id}
-
-    def process_ending_request(self, session_id: str, rhythm_result: Dict[str, Any] = None) -> Dict[str, Any]:
-        result = {
-            "requested": False,
-            "triggered": False,
-            "ending_id": None,
-            "reason": None,
-            "validation_errors": [],
-        }
-        state = self.sessions.get(session_id)
-        if not state or self.get_ending_phase(session_id):
-            return result
-
+    def _process_ending_request(self, state: Dict[str, Any], rhythm_result: Dict[str, Any]) -> Dict[str, Any]:
+        result = {"requested": False, "triggered": False, "ending_id": None, "reason": None, "validation_errors": []}
         ending_request = (rhythm_result or {}).get("ending_request", {}) if isinstance(rhythm_result, dict) else {}
         if not isinstance(ending_request, dict) or not ending_request.get("requested"):
             return result
-
         ending_id = str(ending_request.get("ending_id") or "").strip()
         result["requested"] = True
         result["ending_id"] = ending_id or None
@@ -2440,37 +1804,117 @@ class SessionManager:
         if not ending_id:
             result["validation_errors"] = ["missing_ending_id"]
             return result
-        if not self.ending_requires_ai_request(session_id, ending_id):
-            result["validation_errors"] = ["ending_not_ai_driven"]
-            return result
-
-        validation = self.validate_ending_request(session_id, ending_id)
+        validation = self.validate_ending_request(state.get("session_id"), ending_id)
         if not validation.get("valid"):
             result["validation_errors"] = validation.get("errors", [])
             return result
-
-        influence = state.setdefault("influence_dimensions", self._build_default_influence_dimensions())
-        if ending_id == "escaped":
-            influence["ritual_destroyed"] = self._is_effective_ritual_destroyed(state)
-            influence["escape_success"] = True
-        influence["npc_together"] = self._get_effective_npc_together(state)
-        self.trigger_ending(session_id, ending_id)
-        result["triggered"] = True
+        result["ending"] = self._start_ending(state, ending_id, ending_request.get("variant") or "default")
+        result["triggered"] = bool(result["ending"])
         return result
 
-    def check_san_ending(self, session_id: str) -> bool:
-        """Check if SAN <= 0 and trigger insane ending if so. Returns True if ending triggered."""
+    def _apply_zero_rules(self, state: Dict[str, Any], notes: List[str] = None) -> Dict[str, Any]:
+        rules = (state.get("module_data") or {}).get("rules") or {}
+        player = state.get("player") or {}
+        for stat, key in (("hp", "on_hp_zero"), ("san", "on_san_zero")):
+            rule = rules.get(key)
+            if not isinstance(rule, dict) or stat not in player:
+                continue
+            try:
+                value = int(player.get(stat) or 0)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                continue
+            if rule.get("effects"):
+                ending = self._consume_turn_result(state, self.engine.apply_effects(state, rule["effects"]), notes)
+                if ending:
+                    return ending
+            if rule.get("ending"):
+                return self._start_ending(state, rule["ending"], rule.get("variant") or "default")
+        return None
+
+    def _evaluate_triggers(self, state: Dict[str, Any], notes: List[str] = None) -> Dict[str, Any]:
+        triggers = (state.get("module_data") or {}).get("triggers") or []
+        fired = state.setdefault("world_state", {}).setdefault("triggers_fired", [])
+        for trigger in triggers:
+            if not isinstance(trigger, dict):
+                continue
+            trigger_id = str(trigger.get("id") or "")
+            if trigger.get("once") and trigger_id in fired:
+                continue
+            if not self.engine.evaluate(trigger.get("when"), state):
+                continue
+            if trigger_id and trigger_id not in fired:
+                fired.append(trigger_id)
+            ending = self._consume_turn_result(state, self.engine.apply_effects(state, trigger.get("effects")), notes)
+            if ending:
+                return ending
+        return None
+
+    def resolve_turn_ending(self, session_id: str, rhythm_result: Dict[str, Any] = None, location_entered: bool = False, micro_scene_id: str = None) -> Dict[str, Any]:
+        """严格顺序：已有状态/抓捕结局、HP/SAN、triggers、地点/微场景、AI 请求，最后 round_end。"""
         state = self.sessions.get(session_id)
         if not state:
-            return False
-        # Don't re-trigger if already in ending phase
-        if self.get_ending_phase(session_id):
-            return False
-        san = state.get("player", {}).get("san", 65)
-        if san <= 0:
-            self.trigger_ending(session_id, "insane", "san_zero")
-            return True
-        return False
+            return None
+        notes = rhythm_result.setdefault("effect_notes", []) if isinstance(rhythm_result, dict) else None
+        ending = self._consume_turn_result(state, None, notes)
+        if not ending:
+            ending = self._apply_zero_rules(state, notes)
+        if not ending:
+            ending = self._evaluate_triggers(state, notes)
+        if not ending and location_entered:
+            entry = self.resolve_location_entry(session_id)
+            ending = entry.get("ending")
+            entry_notes = notes if notes is not None else state.setdefault("effect_notes", [])
+            entry_notes.extend(entry.get("notes", []))
+        if not ending and micro_scene_id:
+            scene = self._get_module_micro_scenes(state.get("module_data", {}))[micro_scene_id]
+            ending = self._consume_turn_result(state, self.engine.apply_effects(state, scene.get("effects")), notes)
+        if not ending:
+            request_result = self._process_ending_request(state, rhythm_result)
+            ending = request_result.pop("ending", None)
+            if isinstance(rhythm_result, dict):
+                rhythm_result["ending_request_result"] = request_result
+        hook_ending = self._consume_turn_result(state, self.engine.emit(
+            "round_end", state, {
+                "round": state.get("round_count", 0), "location_entered": location_entered,
+                "micro_scene_id": micro_scene_id,
+            },
+        ), notes)
+        self._sync_influence_dimensions(state)
+        return ending or hook_ending
+
+    def build_interaction_changes(self, session_id: str, rule_plan: Dict[str, Any], rule_result: Dict[str, Any]) -> Dict[str, Any]:
+        state = self.sessions.get(session_id)
+        if not state or not rule_result.get("success") or not rule_plan.get("feasibility", {}).get("ok"):
+            return {}
+        action = rule_plan.get("normalized_action", {})
+        if action.get("target_kind") != "object":
+            return {}
+        obj = self.get_module_data(session_id).get("objects", {}).get(action.get("target_key"), {})
+        if obj.get("location") != state.get("current_location"):
+            return {}
+        if "blocked_when" in obj and self.engine.evaluate(obj["blocked_when"], state):
+            return {}
+        interaction = obj.get("interactions", {}).get(action.get("verb"), {})
+        if not self.engine.evaluate(interaction.get("requires_condition"), state):
+            return {}
+        return {"effects": copy.deepcopy(interaction["effects"])} if interaction.get("effects") else {}
+
+    def resolve_location_entry(self, session_id: str) -> Dict[str, Any]:
+        """玩家主动进入地点后执行该地点的 on_enter；若其效果请求结局则立即进入结局。"""
+        state = self.sessions.get(session_id)
+        if not state or self.get_ending_phase(session_id):
+            return {}
+        location = (state.get("module_data") or {}).get("locations", {}).get(state.get("current_location"), {})
+        on_enter = location.get("on_enter") if isinstance(location, dict) else None
+        if not isinstance(on_enter, dict) or not self.engine.evaluate(on_enter.get("when"), state):
+            return {}
+        notes = []
+        result = self.engine.apply_effects(state, on_enter.get("effects"))
+        ending = self._consume_turn_result(state, result, notes)
+        self._sync_influence_dimensions(state)
+        return {"ending": ending, "notes": notes}
 
     def is_sancheck_triggered(self, session_id: str, entity_name: str) -> bool:
         """检查某实体的 sancheck 是否已触发过。"""
@@ -2486,219 +1930,8 @@ class SessionManager:
         if entity_name not in triggered:
             triggered.append(entity_name)
 
-    def check_ritual_destruction_ending(self, session_id: str) -> bool:
-        """Check if ritual has been destroyed and trigger escape ending if so."""
-        state = self.sessions.get(session_id)
-        if not state:
-            return False
-        if self.get_ending_phase(session_id):
-            return False
-        if self.ending_requires_ai_request(session_id, "escaped"):
-            return False
-        ritual_destroyed = self._is_effective_ritual_destroyed(state)
-        if ritual_destroyed:
-            validation = self.validate_ending_request(session_id, "escaped")
-            if not validation.get("valid"):
-                return False
-            influence = state.setdefault("influence_dimensions", self._build_default_influence_dimensions())
-            influence["ritual_destroyed"] = True
-            influence["escape_success"] = True
-            influence["npc_together"] = self._get_effective_npc_together(state)
-            self.trigger_ending(session_id, "escaped")
-            return True
-        return False
-
-    def check_location_ending(self, session_id: str) -> bool:
-        """Check if current location triggers an ending (e.g., outside → lost)."""
-        state = self.sessions.get(session_id)
-        if not state:
-            return False
-        if self.get_ending_phase(session_id):
-            return False
-        current = state.get("current_location", "")
-        module_data = state.get("module_data", {})
-        loc_data = module_data.get("locations", {}).get(current, {})
-        if loc_data.get("is_ending_location"):
-            ending_id = loc_data.get("ending_id", "getlost")
-            if ending_id in {"escaped", "emily_escaped"}:
-                influence = state.setdefault("influence_dimensions", self._build_default_influence_dimensions())
-                influence["escape_success"] = True
-                influence["npc_together"] = self._get_effective_npc_together(state)
-            self.trigger_ending(session_id, ending_id)
-            return True
-        return False
-
-    def _evaluate_butler_exposure(self, state: Dict[str, Any]) -> bool:
-        if not isinstance(state, dict):
-            return False
-        if bool(state.get("world_state", {}).get("flags", {}).get("game_over")):
-            return True
-
-        butler_state = self._get_butler_runtime_state(state)
-        chase_state = butler_state.setdefault("chase_state", self._build_default_butler_chase_state())
-        if not isinstance(chase_state, dict):
-            chase_state = self._build_default_butler_chase_state()
-            butler_state["chase_state"] = chase_state
-
-        if not chase_state.get("active"):
-            chase_state["same_location_rounds"] = 0
-            return False
-
-        contact_location = self._get_butler_contact_location_from_state(state)
-        if contact_location and state.get("current_location") == contact_location:
-            chase_state["same_location_rounds"] = int(chase_state.get("same_location_rounds", 0) or 0) + 1
-            if chase_state["same_location_rounds"] >= 2:
-                self._capture_player_by_butler_state(state, "stayed_with_butler_too_long")
-                return True
-            return False
-
-        chase_state["same_location_rounds"] = 0
-        return False
-
-    def _is_butler_activation_grace_exit(
-        self,
-        state: Dict[str, Any],
-        current_location: str,
-        target_location: str,
-    ) -> bool:
-        if not isinstance(state, dict):
-            return False
-        if not current_location or not target_location or current_location == target_location:
-            return False
-
-        butler_state = self._get_butler_runtime_state(state)
-        chase_state = butler_state.get("chase_state", {})
-        if not isinstance(chase_state, dict) or not chase_state.get("active"):
-            return False
-        if str(chase_state.get("target") or "player").strip() != "player":
-            return False
-        if str(chase_state.get("status") or "").strip() == "blocked":
-            return False
-
-        contact_location = self._get_butler_contact_location_from_state(state)
-        if not contact_location or current_location != contact_location:
-            return False
-
-        activation_round = chase_state.get("activation_round")
-        if activation_round is None:
-            return False
-
-        return int(activation_round or 0) == int(state.get("round_count", 0) or 0)
-
-    def _advance_butler_chase(self, state: Dict[str, Any]) -> Dict[str, Any]:
-        butler_state = self._get_butler_runtime_state(state)
-        chase_state = butler_state.setdefault("chase_state", self._build_default_butler_chase_state())
-        if not isinstance(chase_state, dict):
-            chase_state = self._build_default_butler_chase_state()
-            butler_state["chase_state"] = chase_state
-
-        if not chase_state.get("active"):
-            chase_state["status"] = "idle"
-            chase_state["target"] = None
-            chase_state["activation_round"] = None
-            chase_state["last_target_location"] = None
-            chase_state["blocked_at"] = None
-            return {}
-
-        # 主要追逐威胁被门阻隔时不移动
-        if chase_state.get("status") == "blocked":
-            return {}
-
-        chase_state["status"] = "pursuing"
-        chase_state["blocked_at"] = None
-        target = chase_state.get("target", "player")
-
-        current_round = int(state.get("round_count", 0) or 0)
-        if target == "player":
-            target_location = state.get("current_location")
-        else:
-            # 追踪NPC诱饵
-            target_npc_state = state.get("world_state", {}).get("npcs", {}).get(target, {})
-            target_location = target_npc_state.get("location", state.get("current_location"))
-
-        activation_round = chase_state.get("activation_round")
-        if activation_round is None:
-            chase_state["activation_round"] = current_round
-            chase_state["last_target_location"] = target_location
-            return {}
-
-        if activation_round == current_round:
-            chase_state["last_target_location"] = target_location
-            return {}
-
-        destination = chase_state.get("last_target_location") or target_location
-        previous_butler_location = butler_state.get("location")
-
-        # 检查目标是否在有门房间内 - 主要追逐威胁被门阻隔
-        module_data = state.get("module_data", {})
-        dest_location_data = module_data.get("locations", {}).get(destination, {})
-        if dest_location_data.get("has_door") and destination != previous_butler_location:
-            # 目标进入了有门的房间，主要追逐威胁被阻隔在门外
-            butler_state["location"] = destination
-            chase_state["status"] = "blocked"
-            chase_state["blocked_at"] = destination
-            chase_state["last_target_location"] = target_location
-            pursuer_name = self._get_primary_pursuer_name_from_state(state)
-            if pursuer_name and destination != previous_butler_location:
-                return {
-                    "npc_locations": {
-                        pursuer_name: destination
-                    }
-                }
-            return {}
-
-        butler_state["location"] = destination
-        chase_state["last_target_location"] = target_location
-
-        if destination and destination != previous_butler_location:
-            pursuer_name = self._get_primary_pursuer_name_from_state(state)
-            if not pursuer_name:
-                return {}
-            return {
-                "npc_locations": {
-                    pursuer_name: destination
-                }
-            }
-        return {}
-
-    def advance_round(self, session_id: str, rhythm_result: Dict[str, Any] = None) -> Dict[str, Any]:
-        state = self.sessions.get(session_id)
-        if not state:
-            return {}
-
-        self._ensure_runtime_defaults(state)
-        state["round_count"] = int(state.get("round_count", 0) or 0) + 1
-
-        if isinstance(rhythm_result, dict):
-            state["rhythm_context"].append({
-                "round": state["round_count"],
-                "stage_assessment": rhythm_result.get("stage_assessment", ""),
-                "world_changes": rhythm_result.get("world_changes", {})
-            })
-
-        runtime_changes = {}
-        _pause_dim = str(
-            (state.get("module_data") or self.default_module_data or {})
-            .get("endings", {})
-            .get("influence_dimensions", {})
-            .get("pause_advance_when") or ""
-        ).strip()
-        if not _pause_dim or not bool(state.get("influence_dimensions", {}).get(_pause_dim)):
-            runtime_changes = self._merge_runtime_changes(runtime_changes, self._advance_preset_tasks(state))
-            runtime_changes = self._advance_butler_chase(state)
-            self._evaluate_butler_exposure(state)
-
-        self._sync_influence_dimensions(state)
-        return runtime_changes
-
-    def _build_default_player_state(self, custom_profile: Dict[str, Any] = None) -> Dict[str, Any]:
-        """返回玩家初始状态。
-
-        custom_profile 给出时优先使用（深拷贝），否则回退到 PRESET_PLAYER_PROFILE。
-        """
-        if custom_profile:
-            return copy.deepcopy(custom_profile)
-        return copy.deepcopy(PRESET_PLAYER_PROFILE)
+    def _build_default_player_state(self, module_data: Dict[str, Any], custom_profile: Dict[str, Any] = None) -> Dict[str, Any]:
+        return coc_rules.build_player_state((module_data or {}).get("player_defaults"), custom_profile)
 
     def has_session(self, session_id: str) -> bool:
         """检查会话是否存在"""
@@ -2708,7 +1941,7 @@ class SessionManager:
         """若有进行中的 preset_task，返回其当前阶段对应的 movement_note，否则返回空串。"""
         state = self.sessions.get(session_id) or {}
         npc_states = state.get("world_state", {}).get("npcs", {})
-        module_data = state.get("module_data") or self.default_module_data or {}
+        module_data = state.get("module_data") or {}
         preset_tasks_cfg = module_data.get("preset_tasks", {})
         for npc_state in npc_states.values():
             if not isinstance(npc_state, dict):
@@ -2743,101 +1976,39 @@ class SessionManager:
         """从持久化数据恢复会话状态"""
         if not saved_state:
             return
+        if not isinstance(saved_state, dict):
+            raise IncompatibleSaveError("存档必须是对象")
 
-        restored_state = dict(saved_state)
+        version = saved_state.get("save_schema_version")
+        if version != SAVE_SCHEMA_VERSION:
+            raise IncompatibleSaveError(f"存档格式版本 {version!r} 与当前引擎（{SAVE_SCHEMA_VERSION}）不兼容")
+
+        for field in ("player", "world_state", "influence_dimensions"):
+            if field in saved_state and not isinstance(saved_state[field], dict):
+                raise IncompatibleSaveError(f"存档 {field} 必须是对象")
+        for field in ("flags", "npcs", "ext"):
+            world = saved_state.get("world_state", {})
+            if field in world and not isinstance(world[field], dict):
+                raise IncompatibleSaveError(f"存档 world_state.{field} 必须是对象")
+
+        restored_state = copy.deepcopy(dict(saved_state))
         restored_state["session_id"] = session_id
-
-        module_filename = restored_state.get("module_filename") or self.default_module_name
-        module_data = restored_state.get("module_data")
-        if not module_data:
-            module_data = self._load_module(module_filename)
-        else:
-            module_data = normalize_module_data(module_data)
-
-        restored_state["module_filename"] = module_filename
+        module_data = restored_state.get("module_data") or self._load_module(restored_state["module_filename"])
+        errors = errors_of(validate_module(module_data, self.engine))
+        if errors:
+            raise ModuleValidationError(restored_state.get("module_filename", "存档模组"), errors)
+        module_data = normalize_module_data(module_data)
         restored_state["module_data"] = module_data
-        restored_state["current_location"] = restored_state.get("current_location") or self._get_initial_location(module_data)
-        restored_state["visited_locations"] = list(restored_state.get("visited_locations") or [restored_state["current_location"]])
-        restored_state["round_count"] = int(restored_state.get("round_count", 0))
+        restored_state["narrative_history"] = deque(restored_state.get("narrative_history") or [])
         restored_state["rhythm_context"] = list(restored_state.get("rhythm_context") or [])
 
-        narrative_history = restored_state.get("narrative_history") or []
-        if not isinstance(narrative_history, deque):
-            narrative_history = deque(narrative_history)
-        restored_state["narrative_history"] = narrative_history
-        default_player = self._build_default_player_state()
-
-        player_state = dict(restored_state.get("player") or {})
-        player_state.setdefault("name", "调查员")
-        player_state.setdefault("san", 65)
-        player_state.setdefault("san_max", 99)
-        player_state.setdefault("hp", 12)
-        player_state.setdefault("hp_max", 12)
-        player_state.setdefault("mp", 0)
-        player_state.setdefault("mp_max", 0)
-        player_state.setdefault("luck", 50)
-        player_state.setdefault("skills", {
-            "侦查": 60,
-            "图书馆": 40,
-            "聆听": 50
-        })
-        player_state.setdefault("inventory", ["手电筒"])
-        restored_state["player"] = player_state
-        player_state["name"] = player_state.get("name") or default_player["name"]
-        player_state["skills"] = copy.deepcopy(default_player["skills"])
-        if not player_state.get("inventory"):
-            player_state["inventory"] = list(default_player["inventory"])
-
-        world_state = dict(restored_state.get("world_state") or {})
-        world_state.setdefault("clues_found", [])
-        world_state.setdefault("flags", {
-            "door_unlocked": False,
-            "truth_revealed": False
-        })
-        world_state.setdefault("npcs", self._build_initial_npc_state(module_data))
-        module_entities = get_module_all_entities(module_data)
-        for npc_name, npc_state in list(world_state.get("npcs", {}).items()):
-            if not isinstance(npc_state, dict):
-                world_state["npcs"][npc_name] = {
-                    "memory": self._build_initial_npc_memory((module_entities.get(npc_name) or {}).get("memory"))
-                }
-                continue
-            npc_state.setdefault("memory", self._build_initial_npc_memory((module_entities.get(npc_name) or {}).get("memory")))
-            self._sync_single_npc_runtime_state(npc_state, module_entities.get(npc_name, {}))
-        restored_state["world_state"] = world_state
-
-        restored_state["influence_dimensions"] = dict(
-            restored_state.get("influence_dimensions") or self._build_default_influence_dimensions()
-        )
-        for key, value in self._build_default_influence_dimensions().items():
-            restored_state["influence_dimensions"].setdefault(key, value)
-
+        self._ensure_runtime_defaults(restored_state, module_data)
         self.sessions[session_id] = restored_state
-        self._ensure_runtime_defaults(self.sessions[session_id], module_data)
 
     def delete_session(self, session_id: str):
         """删除会话"""
         if session_id in self.sessions:
             del self.sessions[session_id]
-
-    def _normalize_string_item(self, raw: Any) -> str:
-        """把 LLM 输出里的 clue / inventory item 统一归一为 str, 防止 dict / list 等
-        非 hashable 类型污染 set() 调用 (如 _get_locked_exits)。
-
-        - str 直接 strip
-        - dict 取 name / clue / id / key / title 字段; LLM 偶尔会写 {"name": "...", "description": "..."}
-        - 其他类型返回空串 (调用方据此跳过)
-
-        v3.2.0 新增: 用户实测 _get_locked_exits 抛 unhashable type: 'dict' 后修复。
-        """
-        if isinstance(raw, str):
-            return raw.strip()
-        if isinstance(raw, dict):
-            for k in ("name", "clue", "id", "key", "title"):
-                v = raw.get(k)
-                if isinstance(v, str) and v.strip():
-                    return v.strip()
-        return ""
 
     def update_state(self, session_id: str, rhythm_result: Dict[str, Any]):
         """根据节奏AI的结果更新游戏状态"""
@@ -2847,90 +2018,28 @@ class SessionManager:
         state = self.sessions[session_id]
         self._ensure_runtime_defaults(state)
 
-        # 更新轮次
+        # 状态效果先于追猎；追猎先于 resolve_turn_ending 中的 HP/SAN 等来源。
         state["round_count"] += 1
+        notes = rhythm_result.setdefault("effect_notes", [])
+        self._consume_turn_result(state, None, notes)
+        previous_npc_locations = {eid: runtime.get("location") for eid, runtime in state["world_state"]["npcs"].items()}
 
-        # 更新世界状态
-        if "world_changes" in rhythm_result:
-            changes = rhythm_result["world_changes"]
-            if "clues" in changes:
-                for clue_raw in changes["clues"]:
-                    clue = self._normalize_string_item(clue_raw)
-                    if clue and clue not in state["world_state"]["clues_found"]:
-                        state["world_state"]["clues_found"].append(clue)
+        changes = rhythm_result.get("world_changes")
+        if isinstance(changes, dict):
+            module_entities = get_module_all_entities(state.get("module_data", {}))
 
-            if "san_delta" in changes:
-                san_delta = int(changes.get("san_delta", 0) or 0)
-                state["player"]["san"] = max(0, state["player"].get("san", 0) + san_delta)
+            def _on_entity_updated(name, entity_state):
+                module_entity = module_entities.get(name) or {}
+                entity_state.setdefault("memory", self._build_initial_npc_memory(module_entity.get("memory")))
+                self._sync_single_npc_runtime_state(entity_state, module_entity)
 
-            if "inventory_add" in changes:
-                inventory = state["player"].setdefault("inventory", [])
-                for item_raw in changes["inventory_add"]:
-                    item = self._normalize_string_item(item_raw)
-                    if item and item not in inventory:
-                        inventory.append(item)
-
-            if "inventory_remove" in changes:
-                inventory = state["player"].setdefault("inventory", [])
-                for item_raw in changes["inventory_remove"]:
-                    item = self._normalize_string_item(item_raw)
-                    if item and item in inventory:
-                        inventory.remove(item)
-
-            if "flags" in changes and isinstance(changes["flags"], dict):
-                state["world_state"].setdefault("flags", {})
-                state["world_state"]["flags"].update(changes["flags"])
-
-            # 玩家位置由代码控制（move_player方法），不再从节奏AI结果更新
-
-            # 更新NPC位置
-            if "npc_locations" in changes:
-                for npc_name, location in changes["npc_locations"].items():
-                    if npc_name in state["world_state"].get("npcs", {}):
-                        state["world_state"]["npcs"][npc_name]["location"] = location
-
-            if "npc_updates" in changes and isinstance(changes["npc_updates"], dict):
-                npc_state = state["world_state"].setdefault("npcs", {})
-                module_entities = get_module_all_entities(state.get("module_data", {}))
-                for npc_name, update in changes["npc_updates"].items():
-                    if npc_name not in npc_state:
-                        npc_state[npc_name] = {}
-                    if isinstance(update, dict):
-                        # 提取trust_delta（瞬态字段，不存入状态）
-                        trust_delta = update.pop("trust_delta", None)
-                        self._deep_merge_dict(npc_state[npc_name], update)
-                        npc_state[npc_name].setdefault("memory", self._build_initial_npc_memory((module_entities.get(npc_name) or {}).get("memory")))
-                        # 应用信任增量
-                        if isinstance(trust_delta, (int, float)):
-                            current_trust = float(npc_state[npc_name].get("trust_level", 0.0))
-                            npc_state[npc_name]["trust_level"] = round(
-                                max(0.0, min(1.0, current_trust + trust_delta)), 2
-                            )
-                        self._sync_single_npc_runtime_state(npc_state[npc_name], module_entities.get(npc_name, {}))
-                    elif isinstance(update, str):
-                        npc_state[npc_name]["location"] = update
-
-                # 自动清除已回答的pending_questions
-                for npc_name, npc_data in npc_state.items():
-                    memory = npc_data.get("memory")
-                    if not isinstance(memory, dict):
-                        continue
-                    answered = set(memory.get("answered_questions", []))
-                    if answered:
-                        pending = memory.get("pending_questions", [])
-                        memory["pending_questions"] = [q for q in pending if q not in answered]
-
-            if "threat_entity_updates" in changes and isinstance(changes["threat_entity_updates"], dict):
-                npc_state = state["world_state"].setdefault("npcs", {})
-                module_entities = get_module_all_entities(state.get("module_data", {}))
-                for entity_name, update in changes["threat_entity_updates"].items():
-                    if entity_name not in npc_state:
-                        npc_state[entity_name] = {}
-                    if isinstance(update, dict):
-                        self._deep_merge_dict(npc_state[entity_name], update)
-                        self._sync_single_npc_runtime_state(npc_state[entity_name], module_entities.get(entity_name, {}))
-                    elif isinstance(update, str):
-                        npc_state[entity_name]["location"] = update
+            turn_result = apply_world_changes(state, changes, engine=self.engine, on_entity_updated=_on_entity_updated)
+            self._consume_turn_result(state, turn_result, notes)
+            for npc_data in state["world_state"].get("npcs", {}).values():
+                memory = npc_data.get("memory") if isinstance(npc_data, dict) else None
+                if isinstance(memory, dict) and memory.get("answered_questions"):
+                    answered = set(memory["answered_questions"])
+                    memory["pending_questions"] = [q for q in memory.get("pending_questions", []) if q not in answered]
 
         # 保存节奏AI上下文（阶段判断+世界变化）
         state["rhythm_context"].append({
@@ -2939,18 +2048,23 @@ class SessionManager:
             "world_changes": rhythm_result.get("world_changes", {})
         })
         runtime_changes = {}
-        _pause_dim = str(
-            (state.get("module_data") or self.default_module_data or {})
-            .get("endings", {})
-            .get("influence_dimensions", {})
-            .get("pause_advance_when") or ""
-        ).strip()
-        if not _pause_dim or not bool(state.get("influence_dimensions", {}).get(_pause_dim)):
+        if not self._current_ending(state):
             runtime_changes = self._merge_runtime_changes(runtime_changes, self._advance_preset_tasks(state))
+        if not self._current_ending(state):
             runtime_changes = self._merge_runtime_changes(runtime_changes, self._advance_companion_tasks(state))
-            runtime_changes = self._merge_runtime_changes(runtime_changes, self._advance_butler_chase(state))
+        if not self._current_ending(state):
+            self.pursuit.advance(state, consume=lambda result: self._consume_turn_result(state, result, notes))
+        if not self._current_ending(state):
             runtime_changes = self._merge_runtime_changes(runtime_changes, self._finalize_companion_tasks(state))
-            self._evaluate_butler_exposure(state)
+        self._consume_turn_result(state, self.engine.emit(
+            "after_state_update", state, {"round": state["round_count"], "world_changes": changes or {}},
+        ), notes)
+        moved_entities = {
+            eid: runtime.get("location") for eid, runtime in state["world_state"]["npcs"].items()
+            if runtime.get("location") != previous_npc_locations.get(eid)
+        }
+        if moved_entities:
+            runtime_changes = self._merge_runtime_changes(runtime_changes, {"npc_locations": moved_entities})
         self._sync_influence_dimensions(state)
         return runtime_changes
 
@@ -2967,47 +2081,10 @@ class SessionManager:
             "summary": summary
         })
 
-    def get_opening(self, session_id: str = None) -> str:
-        """获取游戏开场白"""
-        module_data = self.get_module_data(session_id)
-
-        # 从模组数据中读取开场白
-        opening_text = module_data.get("module_info", {}).get("opening", "")
-
-        if not opening_text:
-            # 如果模组没有开场白，使用默认的
-            opening_text = """你是一名私家侦探，接到委托调查一座废弃的宅邸。
-
-当你推开吱呀作响的大门，一股霉味扑面而来。你发现自己身处一间昏暗的卧室中，窗外传来诡异的声响...
-
-你的目标是找到真相，并活着离开这里。"""
-
-        # 获取模组名称
-        module_name = module_data.get("module_info", {}).get("name", "The Call of AI")
-
-        return f"""🎲 {module_name}
-
-{opening_text}
-
-━━━━━━━━━━━━━━━━
-👤 调查员
-  理智: 65
-  生命: 12
-  技能: 侦查60 图书馆40 聆听50
-
-📍 当前位置: 卧室
-━━━━━━━━━━━━━━━━"""
-
-    # ─── 地图与移动相关方法 ───
-
     def _build_name_to_key_map(self, module_data: Dict[str, Any]) -> Dict[str, str]:
-        """构建 {中文显示名 → location key} 映射"""
         locations = module_data.get("locations", {})
-        name_map = {}
-        for key, loc_data in locations.items():
-            name = loc_data.get("name", "")
-            if name:
-                name_map[name] = key
+        name_map = {data["name"]: key for key, data in locations.items() if data.get("name")}
+        name_map.update({key: key for key in locations})
         return name_map
 
     def _get_adjacency_graph(self, module_data: Dict[str, Any]) -> Dict[str, List[str]]:
@@ -3037,73 +2114,38 @@ class SessionManager:
         return graph
 
     def _get_locked_exits(self, session_id: str) -> Set[tuple]:
-        """扫描所有objects，找到有leads_to且requires未满足的，返回锁定的边集合 {(from_key, to_key)}"""
+        """通道类物品（有 leads_to）在 blocked_when 成立时锁住对应的边。"""
         state = self.sessions.get(session_id)
         if not state:
             return set()
-
-        module_data = self.get_module_data(session_id)
-        objects = module_data.get("objects", {})
-        inventory = state.get("player", {}).get("inventory", [])
-        clues_found = state.get("world_state", {}).get("clues_found", [])
-        # 防御性过滤: 历史 session 可能已污染 (LLM 写过 dict 形式 clue), set() 会抛
-        # unhashable; 跳过非 str 元素而不是崩。日志一行让管理员可见。
-        all_items = set(item for item in inventory if isinstance(item, str))
-        all_items |= set(c for c in clues_found if isinstance(c, str))
-        non_str = [c for c in clues_found if not isinstance(c, str)]
-        if non_str:
-            print(f"[SessionManager] WARN: clues_found 含 {len(non_str)} 个非 str 元素已忽略 (session={session_id})")
-
         locked = set()
-        for obj_name, obj_data in objects.items():
-            leads_to = obj_data.get("leads_to")
-            requires = obj_data.get("requires")
-            requires_any = obj_data.get("requires_any")
-            if leads_to and (requires or requires_any):
-                satisfied = True
-                if requires and not all(req in all_items for req in requires):
-                    satisfied = False
-                if requires_any and not any(req in all_items for req in requires_any):
-                    satisfied = False
-                if not satisfied:
-                    from_loc = obj_data.get("location", "")
-                    locked.add((from_loc, leads_to))
-
+        for obj_data in self.get_module_data(session_id).get("objects", {}).values():
+            if not isinstance(obj_data, dict) or not obj_data.get("leads_to") or "blocked_when" not in obj_data:
+                continue
+            if self.engine.evaluate(obj_data["blocked_when"], state):
+                locked.add((obj_data.get("location", ""), obj_data["leads_to"]))
+        locked.update(self.pursuit.blocked_edges(state, self._get_adjacency_graph(self.get_module_data(session_id))))
         return locked
 
-    def _check_reveal_conditions(self, session_id: str, conditions: list) -> bool:
-        """检查reveal_conditions中的条件列表是否有任一满足"""
-        if not conditions:
+    def _is_location_visible_in_state(self, state: Dict[str, Any], loc_data: Dict[str, Any]) -> bool:
+        if not isinstance(loc_data, dict) or not loc_data:
             return False
-        state = self.sessions.get(session_id)
-        if not state:
-            return False
-
-        inventory = state.get("player", {}).get("inventory", [])
-        clues_found = state.get("world_state", {}).get("clues_found", [])
-        all_items = set(item for item in inventory if isinstance(item, str))
-        all_items |= set(c for c in clues_found if isinstance(c, str))
-
-        for cond in conditions:
-            if cond in all_items:
-                return True
-            if self._get_effective_ending_flag(state, str(cond or "").strip()):
-                return True
-
-        return False
+        return "visible_when" not in loc_data or self.engine.evaluate(loc_data["visible_when"], state)
 
     def _is_location_visible(self, session_id: str, location_key: str) -> bool:
-        """判断地点是否已经满足显示条件。"""
-        module_data = self.get_module_data(session_id)
-        loc_data = module_data.get("locations", {}).get(location_key, {})
-        if not loc_data:
-            return False
+        state = self.sessions.get(session_id)
+        loc_data = self.get_module_data(session_id).get("locations", {}).get(location_key, {})
+        return bool(state) and self._is_location_visible_in_state(state, loc_data)
 
-        if not loc_data.get("hidden", False):
-            return True
-
-        reveal_conds = loc_data.get("reveal_conditions", {})
-        return self._check_reveal_conditions(session_id, reveal_conds.get("node_visible", []))
+    def _location_display_name_in_state(self, state: Dict[str, Any], location_key: str, loc_data: Dict[str, Any], is_visited: bool) -> str:
+        """未到访：show_name_when_visible 时显示表名，否则 "?"。到访后：有 hidden_name 时，true_name_when 成立才显示真名。"""
+        hidden_name = str(loc_data.get("hidden_name") or "")
+        name = str(loc_data.get("name") or location_key)
+        if not is_visited:
+            return (hidden_name or name) if loc_data.get("show_name_when_visible") else "?"
+        if hidden_name and not ("true_name_when" in loc_data and self.engine.evaluate(loc_data["true_name_when"], state)):
+            return hidden_name
+        return name
 
     def _get_map_frontier(self, session_id: str) -> Set[str]:
         """返回所有已访问地点向外一层可见的未探索地点。"""
@@ -3140,7 +2182,7 @@ class SessionManager:
                 continue
             if not self._is_location_visible(session_id, neighbor_key):
                 continue
-            if self._classify_butler_door_transition(state, current, neighbor_key):
+            if self.pursuit.door_transition(state, current, neighbor_key)[1]:
                 continue
             available_moves.add(neighbor_key)
 
@@ -3188,192 +2230,124 @@ class SessionManager:
         return available_moves
 
     def _get_location_display_name(self, session_id: str, location_key: str, is_visited: bool) -> str:
-        """根据已探索状态和揭示条件返回地点显示名。"""
-        module_data = self.get_module_data(session_id)
-        loc_data = module_data.get("locations", {}).get(location_key, {})
+        state = self.sessions.get(session_id) or {}
+        loc_data = self.get_module_data(session_id).get("locations", {}).get(location_key, {})
         if not loc_data:
             return location_key
-
-        if not is_visited:
-            if loc_data.get("show_name_when_visible"):
-                return str(loc_data.get("hidden_name") or loc_data.get("name") or location_key)
-            return "?"
-
-        hidden_name = loc_data.get("hidden_name")
-        if hidden_name:
-            reveal_conds = loc_data.get("reveal_conditions", {})
-            if not self._check_reveal_conditions(session_id, reveal_conds.get("true_name", [])):
-                return hidden_name
-
-        return loc_data.get("name", location_key)
+        return self._location_display_name_in_state(state, location_key, loc_data, is_visited)
 
     def move_player(self, session_id: str, target_key: str) -> Dict[str, Any]:
-        """
-        代码控制移动玩家到目标位置
-
-        Returns:
-            {"success": bool, "message": str}
-        """
+        """按所有追猎实体的守门、逐格移动和闪避规则执行移动。"""
         state = self.sessions.get(session_id)
         if not state:
             return {"success": False, "message": "会话不存在"}
-
+        self._ensure_runtime_defaults(state)
+        if self._current_ending(state):
+            return {"success": False, "ending_triggered": True, "message": self.get_game_over_message(session_id)}
         module_data = self.get_module_data(session_id)
         locations = module_data.get("locations", {})
         if target_key not in locations:
             return {"success": False, "message": "无效的目标位置"}
-
         current = state["current_location"]
         if target_key == current:
             return {"success": True, "message": "已在该位置"}
 
-        door_transition = self._classify_butler_door_transition(state, current, target_key)
-        if door_transition == "exit_guarded_room":
-            self.capture_player_by_butler(session_id, "opened_guarded_door")
+        eid, transition = self.pursuit.door_transition(state, current, target_key)
+        if transition == "exit_guarded_room":
+            self.capture_player(session_id, eid, "opened_guarded_door")
             return {
-                "success": False,
-                "caught": True,
-                "message": self._get_primary_pursuer_message_from_state(
-                    state,
-                    "opened_guarded_door",
-                    "你一推开门，那道早已守在门外的视线立刻迎了上来。",
-                ),
+                "success": False, "caught": True, "entity": eid,
+                "message": self.pursuit.message(state, eid, "opened_guarded_door", ""),
+                "check_result": None, "check_results": [],
             }
-        if door_transition == "enter_guarded_room":
+        if transition == "enter_guarded_room":
             return {
-                "success": False,
-                "warning_blocked": True,
-                "message": self._get_primary_pursuer_message_from_state(
-                    state,
-                    "guarded_room_blocked",
-                    "{entity_name}还守在门后。现在开门，只会把自己送进它的视线里。",
-                ),
+                "success": False, "warning_blocked": True, "entity": eid,
+                "message": self.pursuit.message(state, eid, "guarded_room_blocked", ""),
             }
 
-        # BFS检查可达性
-        available_moves = self._get_available_moves(session_id)
-        if target_key not in available_moves:
-            return {"success": False, "message": "目标位置不可达（路径被锁定）"}
-
-        # 执行移动
-        adjacent_moves = self._get_adjacent_moves(session_id)
-        available_moves = self._get_available_moves(session_id)
-        if target_key not in available_moves:
-            if self._is_player_movement_restricted_by_pursuer_state(state) and target_key not in adjacent_moves:
-                return {
-                    "success": False,
-                    "message": self._get_primary_pursuer_message_from_state(
-                        state,
-                        "movement_restricted",
-                        "{entity_name}已被激活。现在你只能逐格移动到相邻场景。",
-                    ),
-                }
+        if target_key not in self._get_available_moves(session_id):
+            if self.pursuit.active(state) and target_key not in self._get_adjacency_graph(module_data).get(current, []):
+                messages = [
+                    self.pursuit.message(state, entity, "movement_restricted", "{entity_name}已被激活。现在只能逐格移动。")
+                    for entity in get_configs(module_data) if self.pursuit.active(state, entity)
+                ]
+                return {"success": False, "message": " ".join(messages)}
             return {"success": False, "message": "目标位置不可达（路径被锁定）"}
 
         first_entry_cfg = self._get_location_first_entry_block_config(state, target_key)
-        first_entry_mode = str(first_entry_cfg.get("mode") or "block").strip().lower()
-        if first_entry_mode != "warn_only":
-            first_entry_mode = "block"
+        first_entry_configs = first_entry_cfg.get("entries", [first_entry_cfg])
+        blocked_warnings = [
+            self._consume_first_entry_block(state, config, current_location=current)
+            for config in first_entry_configs if config.get("mode", "block") == "block"
+        ]
+        warning_text = " ".join(text for text in blocked_warnings if text)
+        if warning_text:
+            return {"success": False, "warning_blocked": True, "message": warning_text}
 
-        if first_entry_mode == "block":
-            first_entry_block_text = self._consume_first_entry_block(
-                state,
-                first_entry_cfg,
-                current_location=current,
-            )
-        else:
-            first_entry_block_text = ""
+        check_results = []
+        movement_notes = []
+        configs = get_configs(module_data)
+        for entity in self.pursuit.dodge_entities(state, current, target_key):
+            dodge = configs[entity].get("dodge", {})
+            check = coc_rules.roll_skill(dodge.get("skill", "闪避"), state.get("player", {}), dodge.get("difficulty", "普通"))
+            check["entity"] = entity
+            check_results.append(check)
+            if not check.get("success"):
+                self.capture_player(session_id, entity, "dodge_failed")
+                return {
+                    "success": False, "caught": True, "entity": entity,
+                    "message": self.pursuit.message(state, entity, "dodge_fail", ""),
+                    "check_result": check, "check_results": check_results,
+                }
+            text = self.pursuit.message(state, entity, "dodge_success", "")
+            if text:
+                movement_notes.append(text)
 
-        if first_entry_block_text:
-            return {
-                "success": False,
-                "warning_blocked": True,
-                "message": first_entry_block_text,
-            }
-
-        dodge_result = None
-        movement_note = None
-        first_entry_narrative = None
-        if self._is_player_movement_restricted_by_pursuer_state(state):
-            butler_location = self._get_butler_contact_location_from_state(state)
-            activation_grace_exit = self._is_butler_activation_grace_exit(state, current, target_key)
-            needs_dodge = (
-                bool(butler_location)
-                and (current == butler_location or target_key == butler_location)
-                and not activation_grace_exit
-            )
-            if needs_dodge:
-                dodge_result = self._roll_skill_check(state.get("player", {}), "闪避", "普通")
-                if not dodge_result.get("success"):
-                    self.capture_player_by_butler(session_id, "dodge_failed")
-                    return {
-                        "success": False,
-                        "caught": True,
-                        "message": self._get_primary_pursuer_message_from_state(
-                            state,
-                            "dodge_fail",
-                            "你试图从{entity_name}身边脱身，却被那具不自然的人形慢慢逼住。下一瞬，它强迫你迎上了那道目光。",
-                        ),
-                        "check_result": dodge_result,
-                    }
-                movement_note = "你在那具迟缓却精准的人形逼近前猛地侧身，从它的封锁里惊险脱出。"
-
-        previous_location = current
         state["current_location"] = target_key
-
+        if target_key not in state["visited_locations"]:
+            state["visited_locations"].append(target_key)
         cooperative_npc_name, cooperative_npc_state = self._find_awaiting_cooperative_handoff(state)
-        if cooperative_npc_name and isinstance(cooperative_npc_state, dict):
+        if cooperative_npc_name:
             cooperative_location = str(cooperative_npc_state.get("location") or "").strip()
             branch = "player_handoff_success" if target_key == cooperative_location else "player_abandoned"
             branch_changes = self._resolve_preset_task_branch_state(state, cooperative_npc_name, branch)
-            _task_note = str(branch_changes.get("movement_note") or "").strip()
-            if _task_note:
-                movement_note = f"{_task_note} {movement_note}".strip() if movement_note else _task_note
+            task_note = str(branch_changes.get("movement_note") or "").strip()
+            if task_note:
+                movement_notes.insert(0, task_note)
 
-        if self.is_butler_active(session_id):
-            butler_state = self._get_butler_runtime_state(state)
-            chase_state = butler_state.setdefault("chase_state", self._build_default_butler_chase_state())
-            if isinstance(chase_state, dict) and chase_state.get("target", "player") == "player":
-                # Butler trails the player's last room, not the room just entered.
-                chase_state["last_target_location"] = previous_location
-
-        # 跟随状态的NPC一起移动
-        for npc_name, npc_data in state["world_state"].get("npcs", {}).items():
-            if not isinstance(npc_data, dict):
-                continue
-            if str(npc_data.get("companion_mode") or npc_data.get("companion_state") or "") != "follow":
-                continue
-            task = npc_data.get("companion_task", {})
-            if not isinstance(task, dict):
-                continue
-            follow_target = str(task.get("target_entity") or "player").strip() or "player"
-            lag = max(0, int(task.get("lag", 0) or 0))
-            if follow_target == "player" and lag == 0 and not self._coerce_companion_flag(task.get("awaiting_exit_release")):
-                npc_data["location"] = target_key
-
-        # 标记已访问
-        if target_key not in state["visited_locations"]:
-            state["visited_locations"].append(target_key)
-
-        if first_entry_mode == "warn_only":
-            first_entry_warning_text = self._consume_first_entry_block(
-                state,
-                first_entry_cfg,
-                current_location=previous_location,
-            )
-            if first_entry_warning_text:
-                first_entry_narrative = first_entry_warning_text
-
+        effect_notes = []
+        ending = self._current_ending(state)
+        if not ending:
+            ending = self._consume_turn_result(state, self.pursuit.on_player_move(state, current, target_key), effect_notes)
+        first_entry_narrative = None
+        if not ending:
+            for npc_data in state["world_state"].get("npcs", {}).values():
+                if not isinstance(npc_data, dict) or not self._is_player_follow_companion(npc_data):
+                    continue
+                task = npc_data.get("companion_task", {})
+                if max(0, int(task.get("lag", 0) or 0)) == 0:
+                    npc_data["location"] = target_key
+            warnings = [
+                self._consume_first_entry_block(state, config, current_location=current)
+                for config in first_entry_configs if config.get("mode") == "warn_only"
+            ]
+            first_entry_narrative = " ".join(text for text in warnings if text) or None
+        hook_ending = self._consume_turn_result(state, self.engine.emit(
+            "after_move", state, {"previous_location": current, "target_location": target_key},
+        ), effect_notes)
+        self._sync_influence_dimensions(state)
         return {
             "success": True,
             "message": f"moved to {locations[target_key].get('name', target_key)}",
-            "previous_location": previous_location,
-            "check_result": dodge_result,
-            "movement_note": movement_note,
+            "previous_location": current,
+            "check_result": check_results[-1] if check_results else None,
+            "check_results": check_results,
+            "movement_note": " ".join(movement_notes + effect_notes) or None,
+            "effect_notes": effect_notes,
             "first_entry_narrative": first_entry_narrative,
+            "ending_triggered": bool(ending or hook_ending),
         }
-
-        return {"success": True, "message": f"移动到{locations[target_key].get('name', target_key)}"}
 
     def get_reachable_locations(self, session_id: str) -> Set[str]:
         """BFS遍历exits图，跳过锁定出口，返回所有从当前位置可达的location key集合"""
@@ -3422,11 +2396,14 @@ class SessionManager:
         locked_exits = self._get_locked_exits(session_id)
         name_to_key = self._build_name_to_key_map(module_data)
         available_micro_scenes = self.get_available_micro_scenes(session_id)
+        contexts = self.pursuit.contexts(state)
+        guard_rooms = {context["guard_room"] for context in contexts.values() if context.get("guard_room")}
         danger_locations = set()
-        if self.is_butler_active(session_id) or self.has_butler_living_room_warning(session_id):
-            butler_location = self.get_butler_location(session_id)
-            if butler_location:
-                danger_locations.add(butler_location)
+        for eid, config in get_configs(module_data).items():
+            marked = self.engine.evaluate(config["danger_marker_when"], state) if "danger_marker_when" in config else self.pursuit.active(state, eid)
+            location = self._resolve_entity_location_from_state(state, eid)
+            if marked and location:
+                danger_locations.add(location)
 
         # 构建可见节点
         visible_locations = {}
@@ -3434,32 +2411,10 @@ class SessionManager:
             loc_data = locations.get(key, {})
             if not loc_data:
                 continue
-            # 检查hidden节点是否满足node_visible条件
-            if loc_data.get("hidden", False):
-                reveal_conds = loc_data.get("reveal_conditions", {})
-                node_visible_conds = reveal_conds.get("node_visible", [])
-                if not self._check_reveal_conditions(session_id, node_visible_conds):
-                    continue  # 隐藏且未解锁，不出现在地图上
-
-            # 计算显示名（三层逻辑）
+            if not self._is_location_visible_in_state(state, loc_data):
+                continue
             is_visited = key in visited_locations
-            if not is_visited:
-                if loc_data.get("show_name_when_visible"):
-                    display_name = str(loc_data.get("hidden_name") or loc_data.get("name") or key)
-                else:
-                    display_name = "?"
-            else:
-                # 已访问，检查是否有hidden_name且true_name条件未满足
-                hidden_name = loc_data.get("hidden_name")
-                if hidden_name:
-                    reveal_conds = loc_data.get("reveal_conditions", {})
-                    true_name_conds = reveal_conds.get("true_name", [])
-                    if self._check_reveal_conditions(session_id, true_name_conds):
-                        display_name = loc_data.get("name", key)  # 里名
-                    else:
-                        display_name = hidden_name  # 表名
-                else:
-                    display_name = loc_data.get("name", key)
+            display_name = self._location_display_name_in_state(state, key, loc_data, is_visited)
 
             visible_locations[key] = {
                 "display_name": display_name,
@@ -3653,8 +2608,8 @@ class SessionManager:
             if key == current_loc or key in reach_set:
                 continue
             if key in adjacent:
-                # 与当前位置邻接但不在 reachable: 多半是边锁了, 或被管家守, 或被追逐者限制
-                if pursuer_restricted:
+                # 所有追猎实体的守门边统一标记为 pursuer_lock。
+                if current_loc in guard_rooms or key in guard_rooms or pursuer_restricted:
                     loc_meta["unreachable_reason"] = "pursuer_lock"
                 elif (current_loc, key) in locked_exits or (key, current_loc) in locked_exits:
                     loc_meta["unreachable_reason"] = "locked_door"
@@ -3669,7 +2624,10 @@ class SessionManager:
 
         # 给 locked edges 加 lock_reason (粗分类)
         for edge in edges:
-            if edge.get("locked"):
+            if edge["from"] in locations and edge["to"] in locations and (edge["from"] in guard_rooms or edge["to"] in guard_rooms):
+                edge["locked"] = True
+                edge["lock_reason"] = "pursuer_lock"
+            elif edge.get("locked"):
                 edge["lock_reason"] = "locked_door"
 
         return {
@@ -3819,14 +2777,14 @@ class SessionManager:
             if module_data:
                 return module_data
 
-        return self.default_module_data
+        return {}
 
     def get_location_context(self, session_id: str, location_key: str = None) -> Dict[str, Any]:
         state = self.sessions.get(session_id)
         if not state:
             return {}
         module_data = self.get_module_data(session_id)
-        return build_runtime_location_context(state, module_data, location_key)
+        return build_runtime_location_context(state, module_data, location_key, engine=self.engine)
 
     def _serialize_value(self, value):
         """递归序列化会话状态中的 deque 等对象"""
@@ -3840,28 +2798,3 @@ class SessionManager:
         if isinstance(value, list):
             return [self._serialize_value(item) for item in value]
         return value
-
-    def _deep_merge_dict(self, base: Dict[str, Any], incoming: Dict[str, Any]):
-        for key, value in incoming.items():
-            if isinstance(value, dict):
-                existing = base.get(key)
-                if not isinstance(existing, dict):
-                    existing = {}
-                    base[key] = existing
-                self._deep_merge_dict(existing, value)
-                continue
-
-            if isinstance(value, list):
-                if key in {"pending_questions"}:
-                    base[key] = [item for item in value if item]
-                    continue
-                existing = base.get(key)
-                if not isinstance(existing, list):
-                    existing = []
-                    base[key] = existing
-                for item in value:
-                    if item not in existing:
-                        existing.append(item)
-                continue
-
-            base[key] = value

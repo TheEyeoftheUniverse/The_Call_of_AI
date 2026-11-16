@@ -24,7 +24,6 @@ class NarrativeAI:
     """Narrative layer: turn structured outputs into player-facing prose."""
 
     RECENT_DIALOGUE_TURNS = 10
-    OPENING_USER_TEXT = "缓缓苏醒"
 
     def __init__(
         self,
@@ -184,10 +183,10 @@ class NarrativeAI:
     def _build_history_text(self, narrative_history: list, recent_turn_count: int = RECENT_DIALOGUE_TURNS) -> str:
         history_list = list(narrative_history) if narrative_history else []
         if not history_list:
-            return "No older turn summaries."
+            return "暂无更早的回合摘要。"
 
         if len(history_list) <= recent_turn_count:
-            return "No summaries older than the recent dialogue window."
+            return "近期对话窗口之外暂无摘要。"
 
         older_entries = history_list[:-recent_turn_count]
         parts = []
@@ -204,7 +203,7 @@ class NarrativeAI:
             else:
                 parts.append(str(entry))
 
-        return "\n".join(parts) if parts else "No older turn summaries."
+        return "\n".join(parts) if parts else "暂无更早的回合摘要。"
 
     def _build_prompt(
         self,
@@ -230,11 +229,11 @@ class NarrativeAI:
         raw_npc_action_guide = rhythm_result.get("npc_action_guide", {})
         dialogue_npcs, _, npc_action_guide = self._sanitize_npc_prompt_inputs(raw_npc_context, raw_npc_action_guide)
         threat_entities = list(location_context.get("present_threats", []) or [])
-        butler_chase = {}
-        if isinstance(rhythm_result.get("threat_chase"), dict):
-            butler_chase = rhythm_result.get("threat_chase", {})
-        elif isinstance(rhythm_result.get("butler_chase"), dict):
-            butler_chase = rhythm_result.get("butler_chase", {})
+        threat_chases = rhythm_result.get("threat_chases")
+        if not isinstance(threat_chases, dict) or not threat_chases:
+            threat_chases = rhythm_result.get("location_context", {}).get("threat_chases", {})
+        if not isinstance(threat_chases, dict):
+            threat_chases = {}
         atmosphere_guide = rhythm_result.get("atmosphere_guide", {})
         feasible = rhythm_result.get("feasible", True)
         hint = rhythm_result.get("hint")
@@ -286,6 +285,7 @@ class NarrativeAI:
             "Rhythm layer output:\n"
             f"- feasible: {feasible}\n"
             f"- stage_assessment: {stage_assessment}\n"
+            f"- effect_notes: {json.dumps(rhythm_result.get('effect_notes', []), ensure_ascii=False)}\n"
             f"- location_context: {json.dumps(compact_location, ensure_ascii=False)}\n"
             f"- object_context: {json.dumps(compact_object, ensure_ascii=False) if compact_object else 'none'}\n"
             f"- npc_context: {json.dumps(compact_npc, ensure_ascii=False) if compact_npc else 'none'}\n"
@@ -293,7 +293,8 @@ class NarrativeAI:
             f"- npc_action_guide: {json.dumps(npc_action_guide, ensure_ascii=False) if npc_action_guide else 'none'}\n"
             f"- npc_dialogue_contract: {json.dumps(npc_dialogue_contract, ensure_ascii=False) if npc_dialogue_contract else 'none'}\n"
             f"- dialogue_memory: {json.dumps(dialogue_memory, ensure_ascii=False)}\n"
-            f"- atmosphere_guide: {json.dumps(atmosphere_guide, ensure_ascii=False)}"
+            f"- atmosphere_guide: {json.dumps(atmosphere_guide, ensure_ascii=False)}\n"
+            f"- extensions: {json.dumps(location_context.get('extensions', {}), ensure_ascii=False)}"
         )
         if follow_arrival_reaction_context:
             rhythm_block += (
@@ -312,20 +313,26 @@ class NarrativeAI:
         if threat_entities:
             rhythm_block += f"\n- threat_entities: {json.dumps(threat_entities, ensure_ascii=False)}"
 
-        if butler_chase.get("active"):
-            compact_chase = {
-                "active": butler_chase.get("active"),
-                "status": butler_chase.get("status"),
-                "target": butler_chase.get("target"),
-                "entity_name": butler_chase.get("entity_name"),
-                "entity_location": butler_chase.get("entity_location") or butler_chase.get("butler_location"),
-                "player_location": butler_chase.get("player_location"),
-                "blocked_at": butler_chase.get("blocked_at"),
-                "last_target_location": butler_chase.get("last_target_location"),
-                "same_location_rounds": butler_chase.get("same_location_rounds"),
-                "player_relation": butler_chase.get("player_relation"),
+        compact_chases = {}
+        for entity_id, chase in threat_chases.items():
+            if not isinstance(chase, dict):
+                continue
+            compact_chases[entity_id] = {
+                "active": chase.get("active"),
+                "status": chase.get("status"),
+                "target": chase.get("target"),
+                "entity_name": chase.get("entity_name") or entity_id,
+                "entity_location": chase.get("entity_location"),
+                "contact_location": chase.get("contact_location"),
+                "player_location": chase.get("player_location"),
+                "guard_room": chase.get("guard_room"),
+                "blocked_at": chase.get("blocked_at"),
+                "last_target_location": chase.get("last_target_location"),
+                "same_location_rounds": chase.get("same_location_rounds"),
+                "player_relation": chase.get("player_relation"),
             }
-            rhythm_block += f"\n- threat_chase: {json.dumps(compact_chase, ensure_ascii=False)}"
+        if compact_chases:
+            rhythm_block += f"\n- threat_chases: {json.dumps(compact_chases, ensure_ascii=False)}"
 
         if not feasible and hint:
             rhythm_block += f"\n- blocked_reason: {hint}"
@@ -340,7 +347,7 @@ class NarrativeAI:
             logger.error("[NarrativeAI] narrative_ai_prompt not found")
             return ""
 
-        location_name = location_context.get("name", "unknown location")
+        location_name = location_context.get("name", "当前地点")
         # Phase 4: 三层模式 background 路由 — 砍掉 default identity_block 的 background 段,
         # 改由节奏AI 的 background_directive 驱动文案AI 引用哪几项 (需求 §3.4.2)。
         identity_block = build_identity_block(character_card, include_background=False)
@@ -400,32 +407,36 @@ class NarrativeAI:
                 "- You may describe their posture, movement, breathing, distance, gaze pressure, or pursuit.\n"
                 "- Do not write quoted speech, polite verbal exchange, or reported dialogue for threat entities.\n"
             )
-        if butler_chase.get("active") and butler_chase.get("status") != "blocked":
-            relation = butler_chase.get("player_relation", "separate_rooms")
-            threat_label = str(butler_chase.get("entity_name") or "the primary threat entity").strip()
-            chase_target = butler_chase.get("target")
-            if chase_target and chase_target != "player":
-                target_desc = f"is pursuing {chase_target} (NOT the player)"
+        for entity_id, chase in compact_chases.items():
+            threat_label = chase["entity_name"]
+            if not chase.get("active"):
+                prompt += f"- {threat_label}（{entity_id}）的追逐未激活，不要依据此追逐状态虚构持续追猎。\n"
+                continue
+            chase_target = chase.get("target")
+            if chase_target == "player":
+                target_desc = "追逐目标是玩家"
+            elif chase_target:
+                target_desc = f"追逐目标是 {chase_target}，不是玩家，不能擅自改换目标"
             else:
-                target_desc = "is pursuing the player"
+                target_desc = "追逐目标未明确，不能擅自认定为玩家"
             prompt += (
-                f"- PRIMARY THREAT CHASE IS ACTIVE. {threat_label} {target_desc}. This turn MUST convey ongoing chase tension.\n"
-                "- Do NOT write this as a calm room introduction. The threat has not ended.\n"
+                f"- {threat_label}（{entity_id}）追逐已激活，status={chase.get('status')}；{target_desc}。"
+                f"实体位置={chase.get('entity_location')}，玩家位置={chase.get('player_location')}，"
+                f"blocked_at={chase.get('blocked_at')}。\n"
             )
-            if relation == "same_room":
-                prompt += "- The primary threat is in the SAME ROOM. Write direct, immediate physical threat and pressure.\n"
-            elif relation == "separate_rooms":
+            relation = chase.get("player_relation")
+            if chase.get("status") == "blocked" or relation == "blocked_outside_current_room":
                 prompt += (
-                    "- The primary threat is in a DIFFERENT ROOM but closing in. Write approaching footsteps, distant breathing, "
-                    "the sense of being hunted. The player just escaped but the pursuit continues.\n"
+                    f"- {threat_label} 受阻于 {chase.get('blocked_at') or chase.get('guard_room')}，"
+                    "仅在场景感知允许时描写该处的阻隔压力；不要把运行时位置相同写成已穿过阻隔。"
+                    "此受阻状态不适用于其他实体，追逐尚未结束。\n"
                 )
-            elif relation == "blocked_outside_current_room":
-                prompt += "- The primary threat is BLOCKED outside the current room. Write door-pressure, waiting presence, muffled sounds.\n"
-        elif butler_chase.get("active") and butler_chase.get("status") == "blocked":
-            prompt += (
-                "- The primary threat chase is active but the threat is currently blocked by a door.\n"
-                "- Pure movement can use normal room descriptions, but the overall atmosphere should still feel uneasy.\n"
-            )
+            elif relation == "same_room":
+                prompt += f"- {threat_label} 与玩家同处一处，应体现其对上述目标的直接行动压力，不得改变目标。\n"
+            elif relation == "separate_rooms":
+                prompt += f"- {threat_label} 与玩家不在同一地点，保持针对上述目标的追逐压力，但不要虚构其已到场或玩家已摆脱追逐。\n"
+            else:
+                prompt += f"- {threat_label} 与玩家的位置关系未明确，只按已知状态体现压力，不要虚构接触。\n"
         return prompt
 
     def _build_compact_retry_prompt(
@@ -444,16 +455,17 @@ class NarrativeAI:
         dialogue_npcs, _, npc_action_guide = self._sanitize_npc_prompt_inputs(raw_npc_context, raw_npc_action_guide)
         threat_entities = list((rhythm_result.get("location_context", {}) or {}).get("present_threats", []) or [])
         npc_dialogue_contract = self._build_npc_dialogue_contract(dialogue_npcs, npc_action_guide)
-        butler_chase = {}
-        if isinstance(rhythm_result.get("threat_chase"), dict):
-            butler_chase = rhythm_result.get("threat_chase", {})
-        elif isinstance(rhythm_result.get("butler_chase"), dict):
-            butler_chase = rhythm_result.get("butler_chase", {})
+        threat_chases = rhythm_result.get("threat_chases")
+        if not isinstance(threat_chases, dict) or not threat_chases:
+            threat_chases = rhythm_result.get("location_context", {}).get("threat_chases", {})
+        if not isinstance(threat_chases, dict):
+            threat_chases = {}
         compact_payload = {
             "player_input": self._trim_text(player_input, 120),
             "action": normalized_action,
             "feasible": rhythm_result.get("feasible", True),
             "hint": rhythm_result.get("hint"),
+            "effect_notes": rhythm_result.get("effect_notes", []),
             "check": self._compact_check_result(rule_result),
             "location": self._compact_location_context(rhythm_result.get("location_context", {})),
             "object": self._compact_object_context(rhythm_result.get("object_context")),
@@ -468,6 +480,7 @@ class NarrativeAI:
                 player_input,
                 npc_action_guide,
             ),
+            "extensions": rhythm_result.get("location_context", {}).get("extensions", {}),
             "current_scene_has_npc": bool(dialogue_npcs),
             "arrival_mode": bool(rhythm_result.get("arrival_mode")),
         }
@@ -478,16 +491,23 @@ class NarrativeAI:
         )
         if follow_arrival_reaction_context:
             compact_payload["follow_arrival_reaction_context"] = follow_arrival_reaction_context
-        if butler_chase.get("active"):
-            compact_payload["threat_chase"] = {
-                "active": butler_chase.get("active"),
-                "status": butler_chase.get("status"),
-                "target": butler_chase.get("target"),
-                "entity_name": butler_chase.get("entity_name"),
-                "entity_location": butler_chase.get("entity_location") or butler_chase.get("butler_location"),
-                "player_location": butler_chase.get("player_location"),
-                "blocked_at": butler_chase.get("blocked_at"),
-                "player_relation": butler_chase.get("player_relation"),
+        compact_payload["threat_chases"] = {}
+        for entity_id, chase in threat_chases.items():
+            if not isinstance(chase, dict):
+                continue
+            compact_payload["threat_chases"][entity_id] = {
+                "active": chase.get("active"),
+                "status": chase.get("status"),
+                "target": chase.get("target"),
+                "entity_name": chase.get("entity_name") or entity_id,
+                "entity_location": chase.get("entity_location"),
+                "contact_location": chase.get("contact_location"),
+                "player_location": chase.get("player_location"),
+                "guard_room": chase.get("guard_room"),
+                "blocked_at": chase.get("blocked_at"),
+                "last_target_location": chase.get("last_target_location"),
+                "same_location_rounds": chase.get("same_location_rounds"),
+                "player_relation": chase.get("player_relation"),
             }
         creative_additions = rhythm_result.get("creative_additions", {})
         has_creative = isinstance(creative_additions, dict) and any(
@@ -499,57 +519,66 @@ class NarrativeAI:
         if continuity_flag:
             compact_payload["continuity_flag"] = continuity_flag
         prompt = (
-            "You are the narrative layer for a TRPG session.\n"
-            "Use the structured data below to write one short in-world response and one short summary.\n"
-            "Reply as JSON only: {\"narrative\":\"...\",\"summary\":\"...\"}\n"
-            "Keep the response concise and directly answer the player's latest words.\n"
-            "Treat recent_dialogue as the authoritative short-term memory.\n"
-            "Treat dialogue_memory as already established facts.\n"
-            "When npc_dialogue_contract exists, it is the highest-priority authority for NPC intent and tone.\n"
-            "Do not ask the exact same question again if the player already answered it in recent_dialogue.\n"
-            "React to npc_dialogue_contract.dialogue_plan.must_acknowledge before changing topic.\n"
-            "Follow npc_dialogue_contract.dialogue_plan.dialogue_act.\n"
-            "Do not invent NPC secrets or certainty beyond npc_dialogue_contract.knowledge_boundary.\n"
-            "If creative_additions is present, naturally weave the non-null entries into the narrative.\n"
-            "If continuity_flag is present, treat it as the canonical explanation for the improvised details.\n\n"
+            "你是 TRPG 会话的文案层。\n"
+            "依据下方结构化数据，写一段简短的场景内回应和一段简短摘要。\n"
+            "只输出 JSON：{\"narrative\":\"...\",\"summary\":\"...\"}\n"
+            "回应保持简洁，直接处理玩家本轮言行，不预设题材、角色性别或行动目标。\n"
+            "recent_dialogue 是权威的短期记忆，dialogue_memory 是已建立的事实。\n"
+            "存在 npc_dialogue_contract 时，以其决定 NPC 本轮意图和语气。\n"
+            "不要重复追问玩家在 recent_dialogue 中已回答的问题。\n"
+            "换话题前先回应 npc_dialogue_contract.dialogue_plan.must_acknowledge。\n"
+            "遵循 npc_dialogue_contract.dialogue_plan.dialogue_act。\n"
+            "不要编造超出 npc_dialogue_contract.knowledge_boundary 的秘密或确定结论。\n"
+            "存在 creative_additions 时，将非空内容自然融入叙述。\n"
+            "存在 continuity_flag 时，以其作为即兴细节的正式解释。\n\n"
             f"{json.dumps(compact_payload, ensure_ascii=False, indent=2)}"
         )
         if not compact_payload["current_scene_has_npc"]:
             prompt += (
-                "\n\nNo dialogue-capable NPC is present in the player's current location for this turn.\n"
-                "Do not continue dialogue from another room.\n"
-                "Do not write quoted NPC speech or imply that an off-screen NPC immediately answers.\n"
-                "Focus on the player's current room, current action, and immediate sensory feedback."
+                "\n\n本轮当前位置没有可对话 NPC。\n"
+                "不要延续其他地点的对话，不要生成 NPC 引语或暗示未在场 NPC 立即回应。\n"
+                "聚焦当前位置、当前动作和即时感官反馈。"
             )
         if compact_payload["threat_entities"]:
             prompt += (
-                f"\n\nThreat entities are present: {', '.join(compact_payload['threat_entities'])}.\n"
-                "Threat entities are not NPCs and cannot speak.\n"
-                "Describe silent pressure, movement, gaze, posture, distance, or pursuit.\n"
-                "Do not write quoted speech for them."
+                f"\n\n在场威胁实体：{', '.join(compact_payload['threat_entities'])}。\n"
+                "威胁实体不是可对话 NPC，不能说话；按数据描写其行动、距离或压力，不要生成台词。"
             )
         if compact_payload["arrival_mode"]:
             prompt += (
-                "\n\nThis turn is scene arrival only.\n"
-                "The player moved into the room and did not say anything.\n"
-                "If something reacts, make it a reaction to presence or footsteps, not a reply to dialogue."
+                "\n\n本轮仅为抵达场景，玩家没有说话。\n"
+                "在场实体可以对玩家到来作出反应，但不能回应并不存在的台词。"
             )
-        if compact_payload.get("threat_chase", {}).get("active") and compact_payload.get("threat_chase", {}).get("status") != "blocked":
-            relation = compact_payload.get("threat_chase", {}).get("player_relation", "separate_rooms")
-            threat_label = str(compact_payload.get("threat_chase", {}).get("entity_name") or "the primary threat entity").strip()
-            chase_target = compact_payload.get("threat_chase", {}).get("target")
-            if chase_target and chase_target != "player":
-                target_desc = f"is pursuing {chase_target} (NOT the player)"
+        for entity_id, chase in compact_payload["threat_chases"].items():
+            threat_label = chase["entity_name"]
+            if not chase.get("active"):
+                prompt += f"\n- {threat_label}（{entity_id}）的追逐未激活，不要依据此追逐状态虚构持续追猎。\n"
+                continue
+            chase_target = chase.get("target")
+            if chase_target == "player":
+                target_desc = "追逐目标是玩家"
+            elif chase_target:
+                target_desc = f"追逐目标是 {chase_target}，不是玩家，不能擅自改换目标"
             else:
-                target_desc = "is pursuing the player"
+                target_desc = "追逐目标未明确，不能擅自认定为玩家"
             prompt += (
-                f"\n\nPRIMARY THREAT CHASE IS ACTIVE. {threat_label} {target_desc}.\n"
-                "This turn MUST convey ongoing chase tension. Do NOT write a calm room introduction.\n"
+                f"\n- {threat_label}（{entity_id}）追逐已激活，status={chase.get('status')}；{target_desc}。"
+                f"实体位置={chase.get('entity_location')}，玩家位置={chase.get('player_location')}，"
+                f"blocked_at={chase.get('blocked_at')}。\n"
             )
-            if relation == "same_room":
-                prompt += "The primary threat is in the SAME ROOM — write direct physical threat.\n"
+            relation = chase.get("player_relation")
+            if chase.get("status") == "blocked" or relation == "blocked_outside_current_room":
+                prompt += (
+                    f"- {threat_label} 受阻于 {chase.get('blocked_at') or chase.get('guard_room')}，"
+                    "仅在场景感知允许时描写该处的阻隔压力；不要把运行时位置相同写成已穿过阻隔。"
+                    "此受阻状态不适用于其他实体，追逐尚未结束。\n"
+                )
+            elif relation == "same_room":
+                prompt += f"- {threat_label} 与玩家同处一处，应体现其对上述目标的直接行动压力，不得改变目标。\n"
             elif relation == "separate_rooms":
-                prompt += "The primary threat is in a DIFFERENT ROOM but closing in — write approaching footsteps, distant breathing, the sense of being hunted.\n"
+                prompt += f"- {threat_label} 与玩家不在同一地点，保持针对上述目标的追逐压力，但不要虚构其已到场或玩家已摆脱追逐。\n"
+            else:
+                prompt += f"- {threat_label} 与玩家的位置关系未明确，只按已知状态体现压力，不要虚构接触。\n"
         return prompt
 
     def _normalize_rhythm_result(self, rhythm_result: dict) -> dict:
@@ -596,10 +625,7 @@ class NarrativeAI:
     def _is_opening_turn(self, user_message: dict, assistant_message: dict) -> bool:
         if self._get_message_kind(user_message) == "opening":
             return True
-        if self._get_message_kind(assistant_message) == "opening":
-            return True
-        user_content = self._extract_message_text(user_message.get("content"))
-        return user_content == self.OPENING_USER_TEXT
+        return self._get_message_kind(assistant_message) == "opening"
 
     def _build_recent_dialogue_messages(self, history: list, turn_limit: int = RECENT_DIALOGUE_TURNS) -> list:
         if not isinstance(history, list):
@@ -645,7 +671,7 @@ class NarrativeAI:
     def _build_recent_dialogue_text(self, history: list, turn_limit: int = RECENT_DIALOGUE_TURNS) -> str:
         recent_messages = self._build_recent_dialogue_messages(history, turn_limit=turn_limit)
         if not recent_messages:
-            return "No recent dialogue."
+            return "暂无近期对话。"
 
         lines = []
         for message in recent_messages:
@@ -814,7 +840,6 @@ class NarrativeAI:
                 "response_strategy": self._trim_text(npc_action_guide.get("response_strategy", ""), 120),
                 "next_line_goal": self._trim_text(npc_action_guide.get("next_line_goal", ""), 80),
                 "must_acknowledge": self._sanitize_string_list(npc_action_guide.get("must_acknowledge"), limit=3),
-                "should_open_door": bool(npc_action_guide.get("should_open_door")),
             },
             "knowledge_boundary": self._trim_text(npc_action_guide.get("knowledge_boundary", ""), 180),
         }

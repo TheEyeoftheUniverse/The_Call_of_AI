@@ -7,6 +7,10 @@ from .game_state.location_context import (
     get_entity_trust_map,
 )
 from .game_state.session_manager import SessionManager
+from .game_state.registry import build_engine
+from .game_state.effects import apply_world_changes, iter_effects
+from .game_state.texts import get_text
+from .game_state import coc_rules
 from .ai_layers.rule_ai import RuleAI
 from .ai_layers.rhythm_ai import RhythmAI
 from .ai_layers.narrative_ai import NarrativeAI
@@ -21,7 +25,6 @@ import time
 
 @register("the_call_of_ai", "TheEyeoftheUniverse", "The Call of AI", "2.1.0")
 class TheCallOfAIPlugin(Star):
-    OPENING_USER_TEXT = "缓缓苏醒"
     OPENING_KIND = "opening"
     SUMMARY_PREFIX = "[摘要] "
     NARRATIVE_FULL_TURNS = 10
@@ -80,8 +83,16 @@ class TheCallOfAIPlugin(Star):
             f"[The Call of AI] 配置: 模组={module_name}, 规则AI={rule_ai_provider or '未配置'}, 节奏AI={rhythm_ai_provider or '未配置'}, 文案AI={narrative_ai_provider or '未配置'}"
         )
 
+        self.engine = build_engine()
+        logger.info(
+            "[The Call of AI] 已加载扩展: %s",
+            ", ".join(f"{ns}@{info.version}" for ns, info in self.engine.extensions.items()) or "<无>",
+        )
+        for err in self.engine.extension_errors:
+            logger.error(f"[The Call of AI] 扩展 {err['extension']} 加载失败: {err['error']}")
+
         # 初始化会话管理器（传入模组名称）
-        self.session_manager = SessionManager(module_name)
+        self.session_manager = SessionManager(module_name, engine=self.engine)
 
         # 初始化三层AI（传入提供商名称和配置）
         self.rule_ai = RuleAI(
@@ -89,6 +100,7 @@ class TheCallOfAIPlugin(Star):
             rule_ai_provider,
             config,
             fallback_provider_names=rule_ai_provider_fallbacks,
+            engine=self.engine,
         )
         self.rhythm_ai = RhythmAI(
             self.context,
@@ -134,9 +146,9 @@ class TheCallOfAIPlugin(Star):
             message["the_call_of_ai_kind"] = kind
         return message
 
-    def _build_opening_history_pair(self, opening: str):
+    def _build_opening_history_pair(self, opening: str, module_data: dict):
         return (
-            self._build_history_message("user", self.OPENING_USER_TEXT, kind=self.OPENING_KIND),
+            self._build_history_message("user", get_text(module_data, "opening_user_text"), kind=self.OPENING_KIND),
             self._build_history_message("assistant", opening, kind=self.OPENING_KIND),
         )
 
@@ -167,9 +179,7 @@ class TheCallOfAIPlugin(Star):
     def _is_opening_history_turn(self, user_message: dict, assistant_message: dict) -> bool:
         if self._get_history_message_kind(user_message) == self.OPENING_KIND:
             return True
-        if self._get_history_message_kind(assistant_message) == self.OPENING_KIND:
-            return True
-        return self._get_history_message_content(user_message).strip() == self.OPENING_USER_TEXT
+        return self._get_history_message_kind(assistant_message) == self.OPENING_KIND
 
     def _build_play_history_turns(self, history: list) -> list:
         turns = []
@@ -236,7 +246,9 @@ class TheCallOfAIPlugin(Star):
 
             # 将开场白作为第一组固定对话写入history
             opening = selected["opening"]
-            opening_user_message, opening_assistant_message = self._build_opening_history_pair(opening)
+            opening_user_message, opening_assistant_message = self._build_opening_history_pair(
+                opening, self.session_manager.get_module_data(session_id)
+            )
             await conv_mgr.add_message_pair(
                 cid=conv_id,
                 user_message=opening_user_message,
@@ -423,7 +435,7 @@ class TheCallOfAIPlugin(Star):
                 rhythm_hint = move_result["message"]
                 result_message = "移动取消" if move_result.get("warning_blocked") else "移动失败"
                 if move_result.get("caught") and self.session_manager.is_ending_triggered(session_id):
-                    # Butler capture now uses two-phase ending
+                    # 被捕后使用两阶段结局处理
                     flags = state.get("world_state", {}).get("flags", {})
                     move_narrative = flags.get("ending_hardcoded_text", move_narrative)
                     move_summary = "结局触发"
@@ -443,36 +455,14 @@ class TheCallOfAIPlugin(Star):
                 ), None
             # 刷新状态（位置已更新）
             state = self.session_manager.get_session(session_id)
-
-            # 检查是否移动到了结局地点（如灰色平原）
-            if self.session_manager.check_location_ending(session_id):
-                state = self.session_manager.get_session(session_id)
-                flags = state.get("world_state", {}).get("flags", {})
-                ending_text = flags.get("ending_hardcoded_text", "结局已触发。")
-                for step_key, _, _ in self.PROGRESS_STEPS:
-                    self._skip_progress_step(session_id, step_key, "结局触发")
-                return self._finalize_action_result(
-                    session_id,
-                    {
-                        "rule_plan": {},
-                        "rule_result": {"check_type": None},
-                        "hard_changes": {},
-                        "rhythm_result": {"feasible": False, "hint": "结局触发", "stage_assessment": "结局", "world_changes": {}, "soft_world_changes": {}},
-                        "narrative_result": {"narrative": ending_text, "summary": "结局触发"},
-                        "game_state": state,
-                    },
-                    message="结局触发",
-                ), None
+            state.setdefault("effect_notes", []).extend(move_result.get("effect_notes", []))
 
             if move_first_entry_narrative:
                 target_loc = self.session_manager.get_location_context(session_id, move_to)
                 loc_name = target_loc.get("name", move_to)
-                activation_changes = {}
-                if self.session_manager.should_activate_butler_on_entry(session_id, move_to):
-                    activation_changes = self.session_manager.build_butler_activation_changes(
-                        session_id,
-                        "player_entered_living_room",
-                    )
+                activation_changes = self.session_manager.evaluate_pursuit_activation(
+                    session_id, target_location=move_to,
+                )
 
                 for step_key, _, _ in self.PROGRESS_STEPS:
                     self._skip_progress_step(session_id, step_key, "首次进入固定文本")
@@ -516,8 +506,11 @@ class TheCallOfAIPlugin(Star):
             target_loc = self.session_manager.get_location_context(session_id, move_to)
             loc_name = target_loc.get("name", move_to)
             description = str(target_loc.get("runtime_description") or target_loc.get("description") or "").strip()
-            butler_chase = self.session_manager.get_butler_chase_context(session_id)
-            chase_active = bool((butler_chase or {}).get("active")) and (butler_chase or {}).get("status") != "blocked"
+            pursuit_contexts = self.session_manager.get_pursuit_contexts(session_id)
+            chase_active = any(
+                bool((context or {}).get("active")) and (context or {}).get("status") != "blocked"
+                for context in pursuit_contexts.values()
+            )
             threat_present = bool(target_loc.get("threat_present"))
             non_follow_npc_present = self.session_manager.has_non_follow_present_npc(session_id, move_to)
             follow_arrival_reaction_context = self.session_manager.get_follow_arrival_reaction_context(session_id, move_to)
@@ -572,6 +565,9 @@ class TheCallOfAIPlugin(Star):
             else:
                 narrative = f"你来到了{loc_name}。"
 
+            activation_changes = self.session_manager.evaluate_pursuit_activation(
+                session_id, target_location=move_to,
+            )
             for step_key, _, _ in self.PROGRESS_STEPS:
                 self._skip_progress_step(session_id, step_key, "纯移动，无需调用AI")
             return self._finalize_action_result(
@@ -580,7 +576,9 @@ class TheCallOfAIPlugin(Star):
                     "rule_plan": {},
                     "rule_result": {"check_type": None},
                     "hard_changes": {},
-                    "rhythm_result": self._advance_passive_move_round(session_id, module_data),
+                    "rhythm_result": self._advance_passive_move_round(
+                        session_id, module_data, {"world_changes": activation_changes},
+                    ),
                     "narrative_result": {"narrative": narrative, "summary": f"移动到{loc_name}"},
                     "move_check_result": move_check_result,
                     "game_state": self.session_manager.get_session(session_id)
@@ -824,7 +822,7 @@ class TheCallOfAIPlugin(Star):
                                 npc_name=companion_name,
                                 npc_skills=npc_skills,
                                 skill=check_data["skill"],
-                                difficulty=self.rule_ai._normalize_difficulty(check_data.get("difficulty")),
+                                difficulty=coc_rules.normalize_difficulty(check_data.get("difficulty"), empty=coc_rules.DIFFICULTY_NONE),
                             )
                             break  # 当前只支持一个NPC协助
 
@@ -858,18 +856,14 @@ class TheCallOfAIPlugin(Star):
                 )
                 hard_changes = self._merge_world_changes(
                     hard_changes,
-                    self._derive_runtime_hard_changes(rule_plan, rule_result),
+                    self.session_manager.build_interaction_changes(session_id, rule_plan, rule_result),
                 )
-                _butler_activated_by_action = self.session_manager.should_activate_butler_for_action(session_id, player_input)
-                _butler_activated_by_move = move_to and self.session_manager.should_activate_butler_on_entry(session_id, move_to)
-                if _butler_activated_by_action or _butler_activated_by_move:
-                    hard_changes = self._merge_world_changes(
-                        hard_changes,
-                        self.session_manager.build_butler_activation_changes(
-                            session_id,
-                            "player_entered_living_room" if _butler_activated_by_move else "player_approached_butler_in_living_room",
-                        ),
-                    )
+                hard_changes = self._merge_world_changes(
+                    hard_changes,
+                    self.session_manager.evaluate_pursuit_activation(
+                        session_id, target_location=move_to, player_input=player_input,
+                    ),
+                )
                 logger.info(f"[The Call of AI] 规则层硬变化: {hard_changes}")
 
                 # === 处理同伴指令 ===
@@ -938,7 +932,7 @@ class TheCallOfAIPlugin(Star):
                 # 从缓存加载节奏AI结果（仅三层模式路径）
                 rhythm_result = cache["rhythm_result"]
                 if isinstance(pending_npc_report, dict) and pending_npc_report.get("delivered"):
-                    rhythm_result = self._inject_pending_npc_report_into_rhythm_result(rhythm_result, pending_npc_report)
+                    rhythm_result = self._inject_pending_npc_report_into_rhythm_result(rhythm_result, pending_npc_report, module_data)
                 self._replay_cached_steps(session_id, cache, ["rhythm"])
             else:
                 preview_state = self._preview_state_with_world_changes(state, hard_changes)
@@ -980,7 +974,7 @@ class TheCallOfAIPlugin(Star):
                     logger.info(f"[The Call of AI] 节奏AI结果: {rhythm_result}")
 
                 soft_changes = rhythm_result.get("world_changes", {})
-                soft_changes = soft_changes if isinstance(soft_changes, dict) else {}
+                soft_changes = {k: v for k, v in soft_changes.items() if k != "effects"} if isinstance(soft_changes, dict) else {}
                 merged_changes = self._merge_world_changes(hard_changes, soft_changes)
 
                 # 将RhythmAI的npc_memory_updates合并到world_changes中
@@ -1002,7 +996,7 @@ class TheCallOfAIPlugin(Star):
                 rhythm_result["threat_entity_context"] = rhythm_result.get("threat_entity_context") or rule_plan.get("threat_entity_context")
                 rhythm_result["npc_context"] = rhythm_result.get("npc_context") or rule_plan.get("npc_context", {})
                 if isinstance(pending_npc_report, dict) and pending_npc_report.get("delivered"):
-                    rhythm_result = self._inject_pending_npc_report_into_rhythm_result(rhythm_result, pending_npc_report)
+                    rhythm_result = self._inject_pending_npc_report_into_rhythm_result(rhythm_result, pending_npc_report, module_data)
                 rhythm_result["soft_world_changes"] = soft_changes
                 rhythm_result["world_changes"] = merged_changes
 
@@ -1022,12 +1016,8 @@ class TheCallOfAIPlugin(Star):
                     rule_plan=rule_plan,
                 )
 
-                # === 检查结局条件 ===
-                # 检查SAN<=0
-                if self.session_manager.check_san_ending(session_id):
-                    state = self.session_manager.get_session(session_id)
-                    flags = state.get("world_state", {}).get("flags", {})
-                    ending_text = flags.get("ending_hardcoded_text", "你的理智已经崩溃。")
+                ending = self.session_manager.resolve_turn_ending(session_id, rhythm_result, location_entered=bool(move_to))
+                if ending:
                     self._skip_progress_step(session_id, "narrative", "结局触发，跳过文案AI")
                     return self._finalize_action_result(
                         session_id,
@@ -1036,86 +1026,7 @@ class TheCallOfAIPlugin(Star):
                             "rule_result": rule_result,
                             "hard_changes": hard_changes,
                             "rhythm_result": rhythm_result,
-                            "narrative_result": {"narrative": ending_text, "summary": "结局触发"},
-                            "sancheck_result": sancheck_result,
-                            "game_state": state,
-                        },
-                        message="结局触发",
-                    )
-
-                ending_request_result = self.session_manager.process_ending_request(session_id, rhythm_result)
-                rhythm_result["ending_request_result"] = ending_request_result
-                if ending_request_result.get("requested") and not ending_request_result.get("triggered"):
-                    logger.info(f"[The Call of AI] 结局请求未通过校验: {ending_request_result}")
-                if ending_request_result.get("triggered"):
-                    state = self.session_manager.get_session(session_id)
-                    flags = state.get("world_state", {}).get("flags", {})
-                    ending_text = flags.get("ending_hardcoded_text", "结局已触发。")
-                    self._skip_progress_step(session_id, "narrative", "结局触发，跳过文案AI")
-                    return self._finalize_action_result(
-                        session_id,
-                        {
-                            "rule_plan": rule_plan,
-                            "rule_result": rule_result,
-                            "hard_changes": hard_changes,
-                            "rhythm_result": rhythm_result,
-                            "narrative_result": {"narrative": ending_text, "summary": "结局触发"},
-                            "sancheck_result": sancheck_result,
-                            "game_state": state,
-                        },
-                        message="结局触发",
-                    )
-
-                # 检查仪式是否被破坏
-                if self.session_manager.check_ritual_destruction_ending(session_id):
-                    state = self.session_manager.get_session(session_id)
-                    flags = state.get("world_state", {}).get("flags", {})
-                    ending_text = flags.get("ending_hardcoded_text", "仪式被破坏了。")
-                    self._skip_progress_step(session_id, "narrative", "结局触发，跳过文案AI")
-                    return self._finalize_action_result(
-                        session_id,
-                        {
-                            "rule_plan": rule_plan,
-                            "rule_result": rule_result,
-                            "hard_changes": hard_changes,
-                            "rhythm_result": rhythm_result,
-                            "narrative_result": {"narrative": ending_text, "summary": "结局触发"},
-                            "sancheck_result": sancheck_result,
-                            "game_state": state,
-                        },
-                        message="结局触发",
-                    )
-
-                # 检查主要追逐威胁凝视等其他 game_over（兼容旧逻辑）
-                if self.session_manager.is_ending_triggered(session_id):
-                    state = self.session_manager.get_session(session_id)
-                    flags = state.get("world_state", {}).get("flags", {})
-                    ending_text = flags.get("ending_hardcoded_text", "结局已触发。")
-                    self._skip_progress_step(session_id, "narrative", "结局触发，跳过文案AI")
-                    return self._finalize_action_result(
-                        session_id,
-                        {
-                            "rule_plan": rule_plan,
-                            "rule_result": rule_result,
-                            "hard_changes": hard_changes,
-                            "rhythm_result": rhythm_result,
-                            "narrative_result": {"narrative": ending_text, "summary": "结局触发"},
-                            "sancheck_result": sancheck_result,
-                            "game_state": state,
-                        },
-                        message="结局触发",
-                    )
-
-                if self.session_manager.is_game_over(session_id):
-                    ending_text = self.session_manager.get_game_over_message(session_id)
-                    return self._finalize_action_result(
-                        session_id,
-                        {
-                            "rule_plan": rule_plan,
-                            "rule_result": rule_result,
-                            "hard_changes": hard_changes,
-                            "rhythm_result": rhythm_result,
-                            "narrative_result": {"narrative": ending_text, "summary": "结局"},
+                            "narrative_result": {"narrative": ending["text"], "summary": "结局触发"},
                             "sancheck_result": sancheck_result,
                             "game_state": state,
                         },
@@ -1261,7 +1172,7 @@ class TheCallOfAIPlugin(Star):
 
         state = self.session_manager.get_session(session_id)
         ending_context = self.session_manager.get_ending_context(session_id)
-        ending_id = ending_context.get("ending_id", "unknown")
+        ending_id = ending_context.get("ending_id")
 
         rule_plan = {
             "normalized_action": {
@@ -1282,8 +1193,8 @@ class TheCallOfAIPlugin(Star):
 
         rhythm_result = {
             "feasible": True,
-            "hint": f"这是结局后的后日谈阶段。玩家正在回味逃脱后的生活。请根据玩家的输入和对话历史，以温和的叙事口吻继续描写后日谈。不需要游戏机制，只需要文学性的叙事回应。",
-            "stage_assessment": f"后日谈 - {ending_id}",
+            "hint": get_text(state["module_data"], "aftermath_hint"),
+            "stage_assessment": get_text(state["module_data"], "aftermath_stage", ending_id=ending_id),
             "world_changes": {},
             "soft_world_changes": {},
             "location_context": {},
@@ -1337,7 +1248,7 @@ class TheCallOfAIPlugin(Star):
         ending_context = self.session_manager.get_ending_context(session_id)
 
         # Build ending-specific parameters for NarrativeAI
-        ending_id = ending_context.get("ending_id", "unknown")
+        ending_id = ending_context.get("ending_id")
         ending_desc = ending_context.get("ending_description", "")
         hardcoded_text = ending_context.get("hardcoded_text", "")
         influence = ending_context.get("influence_dimensions", {})
@@ -1504,23 +1415,19 @@ class TheCallOfAIPlugin(Star):
             rule_result["movement_note"] = movement_note
             if not rule_result.get("result_description"):
                 rule_result["result_description"] = movement_note
-        activation_changes = {}
-        if self.session_manager.should_activate_butler_on_entry(session_id, move_to):
-            activation_changes = self.session_manager.build_butler_activation_changes(
-                session_id,
-                "player_entered_living_room",
-            )
+        activation_changes = self.session_manager.evaluate_pursuit_activation(
+            session_id, target_location=move_to,
+        )
 
         active_task_note = self.session_manager.get_active_preset_task_note(session_id)
         if active_task_note and not movement_note:
             movement_note = active_task_note
 
-        butler_chase = self.session_manager.get_butler_chase_context(session_id)
-        chase_active = bool((butler_chase or {}).get("active"))
+        chase_active = self.session_manager.is_pursuit_active(session_id)
         threat_present = bool(target_loc.get("threat_present"))
         npc_present = bool(non_follow_npc_present) if non_follow_npc_present is not None else bool(target_loc.get("npc_present"))
         use_rhythm_arrival_judgement = (
-            self.session_manager.should_use_butler_arrival_judgement(session_id, move_to)
+            bool(activation_changes)
             or chase_active
             or bool(move_check_result)
             or bool(movement_note)
@@ -1555,7 +1462,7 @@ class TheCallOfAIPlugin(Star):
             )
             rhythm_result = rhythm_result if isinstance(rhythm_result, dict) else {}
             soft_changes = rhythm_result.get("world_changes", {})
-            soft_changes = soft_changes if isinstance(soft_changes, dict) else {}
+            soft_changes = {k: v for k, v in soft_changes.items() if k != "effects"} if isinstance(soft_changes, dict) else {}
             rhythm_result["soft_world_changes"] = soft_changes
             rhythm_result["world_changes"] = self._merge_world_changes(activation_changes, soft_changes)
             if isinstance(follow_arrival_reaction_context, dict) and follow_arrival_reaction_context:
@@ -1947,46 +1854,16 @@ class TheCallOfAIPlugin(Star):
         return snapshot
 
     def _finalize_action_result(self, session_id: str, result: dict, status: str = "completed", message: str = "") -> dict:
-        self._complete_action_progress(session_id, status=status, message=message)
         finalized = dict(result or {})
+        if status == "completed" and self.session_manager.is_ending_triggered(session_id):
+            finalized["narrative_result"] = {
+                "narrative": self.session_manager.get_game_over_message(session_id),
+                "summary": "结局触发",
+            }
+            message = "结局触发"
+        self._complete_action_progress(session_id, status=status, message=message)
         finalized["telemetry"] = self.get_action_progress(session_id)
         return finalized
-
-    def _derive_runtime_hard_changes(self, rule_plan: dict, rule_result: dict) -> dict:
-        if not isinstance(rule_plan, dict) or not isinstance(rule_result, dict):
-            return {}
-        if not rule_result.get("success"):
-            return {}
-
-        normalized_action = rule_plan.get("normalized_action", {})
-        if not isinstance(normalized_action, dict):
-            return {}
-
-        verb = str(normalized_action.get("verb") or "").strip().lower()
-        target_kind = str(normalized_action.get("target_kind") or "").strip().lower()
-        target_key = str(normalized_action.get("target_key") or "").strip()
-        if verb != "destroy" or target_kind != "object" or not target_key:
-            return {}
-
-        if target_key == "粗绳":
-            return {
-                "flags": {
-                    "粗绳已切断": True,
-                },
-                "clues": ["粗绳已切断"],
-            }
-
-        if target_key == "符咒地毯":
-            return {
-                "flags": {
-                    "ritual_destroyed": True,
-                    "carpet_burned": True,
-                    "符咒地毯已焚毁": True,
-                },
-                "clues": ["已破坏仪式"],
-            }
-
-        return {}
 
     def _derive_cross_wall_overhear_changes(
         self,
@@ -2058,6 +1935,7 @@ class TheCallOfAIPlugin(Star):
         runtime_changes = self.session_manager.update_state(session_id, rhythm_result) or {}
         if runtime_changes:
             rhythm_result["world_changes"] = self._merge_world_changes(rhythm_result["world_changes"], runtime_changes)
+        self.session_manager.resolve_turn_ending(session_id, rhythm_result, location_entered=True)
         self._refresh_rhythm_runtime_context(session_id, rhythm_result, module_data)
         return rhythm_result
 
@@ -2259,7 +2137,7 @@ class TheCallOfAIPlugin(Star):
             if existing_descriptor:
                 old_channel = str(existing_descriptor.get("channel") or "").strip()
                 if old_channel in rank and rank[new_channel] < rank[old_channel]:
-                    # 通道倒退：拒绝写入，保留旧值（防止 UI 上"艾米莉"突然倒退成"冷漠的女声"）
+                    # 已解锁的称呼不应因后续低优先级信息倒退。
                     continue
 
             npc_updates = merged_changes.setdefault("npc_updates", {})
@@ -2310,9 +2188,17 @@ class TheCallOfAIPlugin(Star):
         if san_delta:
             merged["san_delta"] = san_delta
 
+        effects = [
+            {name: args}
+            for source in (hard_changes, soft_changes)
+            for name, args in iter_effects(source.get("effects"))
+        ]
+        if effects:
+            merged["effects"] = effects
+
         return merged
 
-    def _inject_pending_npc_report_into_rhythm_result(self, rhythm_result: dict, report_payload: dict) -> dict:
+    def _inject_pending_npc_report_into_rhythm_result(self, rhythm_result: dict, report_payload: dict, module_data: dict) -> dict:
         if not isinstance(rhythm_result, dict):
             rhythm_result = {}
         if not isinstance(report_payload, dict) or not report_payload.get("delivered"):
@@ -2337,16 +2223,14 @@ class TheCallOfAIPlugin(Star):
         must_acknowledge = npc_action_guide.get("must_acknowledge", [])
         if not isinstance(must_acknowledge, list):
             must_acknowledge = []
-        if "先向玩家完整交付调查报告" not in must_acknowledge:
-            must_acknowledge.insert(0, "先向玩家完整交付调查报告")
+        report_ack = get_text(module_data, "investigation_report_ack")
+        if report_ack not in must_acknowledge:
+            must_acknowledge.insert(0, report_ack)
 
         npc_action_guide["focus_npc"] = npc_name
         npc_action_guide["dialogue_act"] = "propose_plan"
-        npc_action_guide["response_strategy"] = (
-            "本轮必须先完整交付调查报告，再简短说明这是她独立调查后确认出的出口信息。"
-            f" 调查报告内容如下：{report_text}"
-        )
-        npc_action_guide["next_line_goal"] = "完整交付调查报告并指出新的脱离路线"
+        npc_action_guide["response_strategy"] = get_text(module_data, "investigation_report_strategy", report=report_text)
+        npc_action_guide["next_line_goal"] = get_text(module_data, "investigation_report_goal")
         npc_action_guide["must_acknowledge"] = must_acknowledge[:3]
         npc_action_guide["knowledge_boundary"] = "本轮应按调查报告与当前记忆回应，不要编造报告之外的新情报。"
         adjusted["pending_npc_report"] = copy.deepcopy(report_payload)
@@ -2371,73 +2255,11 @@ class TheCallOfAIPlugin(Star):
 
     def _preview_state_with_world_changes(self, state: dict, changes: dict) -> dict:
         preview_state = copy.deepcopy(state or {})
-        self._apply_world_changes_to_state(preview_state, changes)
+        result = apply_world_changes(preview_state, changes, engine=self.engine)
+        preview_state.setdefault("effect_notes", []).extend(result.notes)
+        if result.pursuit_actions:
+            self.session_manager.pursuit.apply_actions(preview_state, result.pursuit_actions)
         return preview_state
-
-    def _apply_world_changes_to_state(self, state: dict, changes: dict):
-        if not isinstance(state, dict) or not isinstance(changes, dict):
-            return
-
-        world_state = state.setdefault("world_state", {})
-        player_state = state.setdefault("player", {})
-
-        if "clues" in changes:
-            clues_found = world_state.setdefault("clues_found", [])
-            for clue in changes["clues"]:
-                if clue and clue not in clues_found:
-                    clues_found.append(clue)
-
-        if "san_delta" in changes:
-            san_delta = int(changes.get("san_delta", 0) or 0)
-            player_state["san"] = max(0, player_state.get("san", 0) + san_delta)
-
-        if "hp_delta" in changes:
-            hp_delta = int(changes.get("hp_delta", 0) or 0)
-            hp = player_state.get("hp", 0)
-            hp_max = player_state.get("hp_max", 0) or 99
-            player_state["hp"] = max(0, min(hp_max, hp + hp_delta))
-
-        if "inventory_add" in changes:
-            inventory = player_state.setdefault("inventory", [])
-            for item in changes["inventory_add"]:
-                if item and item not in inventory:
-                    inventory.append(item)
-
-        if "inventory_remove" in changes:
-            inventory = player_state.setdefault("inventory", [])
-            for item in changes["inventory_remove"]:
-                if item in inventory:
-                    inventory.remove(item)
-
-        if "flags" in changes and isinstance(changes["flags"], dict):
-            world_state.setdefault("flags", {})
-            world_state["flags"].update(changes["flags"])
-
-        if "npc_locations" in changes and isinstance(changes["npc_locations"], dict):
-            npc_state = world_state.setdefault("npcs", {})
-            for npc_name, location in changes["npc_locations"].items():
-                if npc_name in npc_state:
-                    npc_state[npc_name]["location"] = location
-
-        if "npc_updates" in changes and isinstance(changes["npc_updates"], dict):
-            npc_state = world_state.setdefault("npcs", {})
-            for npc_name, update in changes["npc_updates"].items():
-                if npc_name not in npc_state:
-                    npc_state[npc_name] = {}
-                if isinstance(update, dict):
-                    npc_state[npc_name] = self._deep_merge_dict(npc_state[npc_name], update)
-                elif isinstance(update, str):
-                    npc_state[npc_name]["location"] = update
-
-        if "threat_entity_updates" in changes and isinstance(changes["threat_entity_updates"], dict):
-            npc_state = world_state.setdefault("npcs", {})
-            for entity_name, update in changes["threat_entity_updates"].items():
-                if entity_name not in npc_state:
-                    npc_state[entity_name] = {}
-                if isinstance(update, dict):
-                    npc_state[entity_name] = self._deep_merge_dict(npc_state[entity_name], update)
-                elif isinstance(update, str):
-                    npc_state[entity_name]["location"] = update
 
     def _format_output(self, narrative, rule_result, rhythm_result, state):
         """格式化输出（包含AI工作流展示）"""
@@ -2529,9 +2351,7 @@ class TheCallOfAIPlugin(Star):
             npc_context,
             updated_base_guide,
         )
-        threat_chase = self.session_manager.get_butler_chase_context(session_id)
-        rhythm_result["threat_chase"] = threat_chase
-        rhythm_result["butler_chase"] = threat_chase
+        rhythm_result["location_context"]["threat_chases"] = self.session_manager.get_pursuit_contexts(session_id)
         return state
 
     async def terminate(self):

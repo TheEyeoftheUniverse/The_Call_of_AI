@@ -12,6 +12,8 @@ from quart import Quart, render_template, request, jsonify, make_response, send_
 
 from astrbot.api import logger
 from ..game_state.save_store import JsonSaveStore
+from ..game_state.session_manager import SAVE_SCHEMA_VERSION, IncompatibleSaveError
+from ..game_state.module_loader import ModuleValidationError
 from ..game_state import character_card as character_card_module
 from ..game_state.placeholder_resolver import (
     resolve_in,
@@ -58,7 +60,10 @@ def _build_save_summary(saved_data: dict) -> dict:
         "current_location_name": _extract_location_name_from_state(game_state) or current_location or None,
         "saved_at": saved_data.get("saved_at"),
         "game_over": game_over,
+        "resumable": game_state.get("save_schema_version") == SAVE_SCHEMA_VERSION,
     }
+    if not save_payload["resumable"]:
+        save_payload["unresumable_reason"] = "存档来自旧版本引擎，无法继续"
     return {"has_save": True, "save": save_payload}
 
 
@@ -449,6 +454,9 @@ def create_trpg_app(plugin):
         saved_data = save_store.load(cookie_id)
         if not saved_data:
             return web_session
+        saved_state = saved_data.get("game_state") or {}
+        if saved_state.get("save_schema_version") != SAVE_SCHEMA_VERSION:
+            return web_session
 
         saved_web = saved_data.get("web_session") or {}
         restored_web = _build_empty_web_session(cookie_id)
@@ -469,8 +477,12 @@ def create_trpg_app(plugin):
         _web_sessions[cookie_id] = restored_web
 
         if restored_web["game_started"] and not plugin.session_manager.has_session(restored_web["session_id"]):
-            saved_state = saved_data.get("game_state")
-            plugin.session_manager.restore_session(restored_web["session_id"], saved_state)
+            try:
+                plugin.session_manager.restore_session(restored_web["session_id"], saved_state)
+            except (IncompatibleSaveError, ModuleValidationError) as exc:
+                logger.warning(f"[The Call of AI WebUI] 存档无法恢复: {exc}")
+                restored_web["game_started"] = False
+                restored_web["restore_error"] = str(exc)
 
         return restored_web
 
@@ -522,6 +534,7 @@ def create_trpg_app(plugin):
     # 某些部署环境下 Quart 的隐式 static 行为对 /trpg/static/lib/*.js 不稳定，
     # 会导致 Cytoscape 相关库 404，进而让主地图初始化失败。
     @app.route("/trpg/static/lib/<path:filename>")
+    @app.route("/trpg/module-editor/lib/<path:filename>")
     async def static_lib(filename):
         return await send_from_directory(os.path.join(static_dir, "lib"), filename)
 
@@ -599,7 +612,7 @@ def create_trpg_app(plugin):
                     return jsonify({"error": "无效的模组序号"}), 400
 
                 existing_save = _get_save_summary_payload(cookie_id)
-                if existing_save.get("has_save") and not force_new:
+                if existing_save.get("has_save") and existing_save["save"].get("resumable") and not force_new:
                     return jsonify({
                         "error": "存在可继续的存档，请先继续存档或确认覆盖后再开始新游戏。",
                         "requires_confirm": True,
@@ -609,10 +622,6 @@ def create_trpg_app(plugin):
                 selected = modules[module_index]
                 session_id = web_session["session_id"]
                 logger.info(f"[The Call of AI WebUI] 准备启动模组: session_id={session_id}, module={selected['filename']}")
-
-                # 如果已有游戏，先清除
-                if plugin.session_manager.has_session(session_id):
-                    plugin.session_manager.delete_session(session_id)
 
                 # 创建会话并加载模组
                 plugin.session_manager.create_session(
@@ -705,7 +714,7 @@ def create_trpg_app(plugin):
                 opening = resolve_hard_placeholders(opening, card, player)
                 opening_effects = parsed_opening["effects"]
                 opening_checks.extend(_annotate_dice_checks(get_and_clear_pending_checks(), "opening", "opening"))
-                opening_user_message, opening_assistant_message = plugin._build_opening_history_pair(opening)
+                opening_user_message, opening_assistant_message = plugin._build_opening_history_pair(opening, module_data)
 
                 # 尝试在 AstrBot 中创建新对话并写入开场白；失败时降级为仅Web会话
                 conv_id = None
@@ -748,6 +757,8 @@ def create_trpg_app(plugin):
                     "game_state": _serialize_state(state),
                     "map_data": map_data
                 })
+            except ModuleValidationError as e:
+                return jsonify({"error": str(e), "errors": [str(issue) for issue in e.issues]}), 400
             except Exception as e:
                 logger.error(f"[The Call of AI WebUI] 启动游戏失败: {e}", exc_info=True)
                 return jsonify({"error": f"启动游戏失败: {str(e)}"}), 500
@@ -1253,9 +1264,13 @@ def create_trpg_app(plugin):
         summary = _get_save_summary_payload(cookie_id)
         if not summary.get("has_save"):
             return jsonify({"error": "没有可恢复的存档"}), 404
+        if not summary["save"].get("resumable"):
+            return jsonify({"error": summary["save"].get("unresumable_reason") or "存档无法继续"}), 409
 
         web_session = _restore_web_session(cookie_id)
         if not web_session.get("game_started") or not plugin.session_manager.has_session(web_session["session_id"]):
+            if web_session.get("restore_error"):
+                return jsonify({"error": web_session["restore_error"]}), 409
             return jsonify({"error": "恢复存档失败"}), 500
 
         return jsonify(_build_runtime_state_payload(web_session))

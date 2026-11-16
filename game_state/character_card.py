@@ -4,7 +4,7 @@
 - 单一校验真源 validate_card：手填、随机、导入都走它
 - 派生属性强制重算 calc_derived：客户端提交的派生值被忽略并覆盖
 - 危险标签剥离 sanitize_text：防御 AI prompt 注入与前端 XSS
-- 与现有 PRESET_PLAYER_PROFILE 兼容映射 to_player_profile
+- 映射为会话玩家状态 to_player_profile
 
 依赖 data/professions.json、data/skills_coc7.json、data/random_pool.json。
 """
@@ -521,10 +521,10 @@ def validate_card(
 
 
 def to_player_profile(card: Dict[str, Any]) -> Dict[str, Any]:
-    """COC7 卡 → 现有 PRESET_PLAYER_PROFILE 兼容结构 + 玩家面板渲染需要的扩展字段。
+    """COC7 卡 → 会话玩家状态结构 + 玩家面板渲染需要的扩展字段。
 
     输入要求 card 已经过 validate_card 处理（含 normalized derived 与 sanitized 文本）。
-    返回的 dict 在 PRESET 五字段（name/san/hp/skills/inventory）之上额外提供
+    返回的 dict 在基础五字段（name/san/hp/skills/inventory）之上额外提供
     san_max/hp_max/mp/mp_max/luck/attributes/background/profession/profession_name/age，供前端玩家面板显示。
     profession 是英文 key (供后端引用), profession_name 是中文展示名 (供 UI 直接显示)。
     """
@@ -574,12 +574,6 @@ def to_player_profile(card: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def default_profile_fallback() -> Dict[str, Any]:
-    """没有自定义卡时的 fallback。延迟 import 避免循环依赖。"""
-    from .session_manager import PRESET_PLAYER_PROFILE
-    return copy.deepcopy(PRESET_PLAYER_PROFILE)
-
-
 def get_check_value(skill_name: Any, player_state: Optional[Dict[str, Any]]) -> int:
     """返回 skill_name 对应的检定阈值基础数值, 适用 COC7 三类检定:
 
@@ -592,7 +586,7 @@ def get_check_value(skill_name: Any, player_state: Optional[Dict[str, Any]]) -> 
        全部走 player_state.attributes[英文 key]
 
     全部命中失败返回 0 (与旧行为兼容; 调用方根据需要决定是否报错)。
-    PRESET_PLAYER_PROFILE 没有 attributes 字段, 但 LUCK 在顶层 luck — 单独兜底。
+    模组 player_defaults 可能没有 attributes 字段, 但 LUCK 在顶层 luck — 单独兜底。
 
     需求文档: 用户反馈 "灵感/力量 对照值 0" — 后置修复, 也为 Phase 5
     {检定:灵感} / {检定:力量} 等硬 placeholder 提供取值基础。
@@ -1155,5 +1149,5 @@ def make_blank_template_with_hints(professions: Dict[str, dict], skills_base: Di
             "traits (特质)"
         ],
         "inventory": [],
-        "_hint_inventory": "起始物品列表, 最多 10 项, 每项字符串 ≤20 字 (sanitize 后)。可写: 怀表 / 钢笔 / 急救包 / 手电筒 / 古旧笔记 / 父亲的怀表。"
+        "_hint_inventory": "起始物品列表, 最多 10 项, 每项字符串 ≤20 字 (sanitize 后)。可写: 怀表 / 钢笔 / 急救包 / 古旧笔记 / 家人的纪念物。"
     }

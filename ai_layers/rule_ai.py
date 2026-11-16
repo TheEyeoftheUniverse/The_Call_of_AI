@@ -1,6 +1,9 @@
 from astrbot.api import logger
 from astrbot.api.star import Context
-from ..game_state.character_card import build_identity_block, get_check_value
+from ..game_state.character_card import build_identity_block
+from ..game_state import coc_rules
+from ..game_state.registry import get_default_engine
+from ..game_state.pursuit import PursuitEngine, get_configs
 from ..game_state.placeholder_resolver import resolve_in
 from ..game_state.location_context import (
     build_adjacent_locations_context,
@@ -12,8 +15,6 @@ from ..game_state.location_context import (
     get_cross_wall_npcs,
     get_module_npcs,
     get_module_threat_entities,
-    get_primary_pursuer_name,
-    get_primary_pursuer_settings,
     is_threat_entity,
     normalize_exit_entry,
     should_enable_cross_wall_npc_context,
@@ -26,7 +27,6 @@ from .provider_failover import (
 
 import json
 import os
-import random
 from collections import deque
 from typing import Any, Dict
 
@@ -43,7 +43,9 @@ class RuleAI:
         provider_name: str = None,
         config: dict = None,
         fallback_provider_names: list[str] | None = None,
+        engine=None,
     ):
+        self.engine = engine if engine is not None else get_default_engine()
         self.context = context
         self.provider_name = provider_name
         self.fallback_provider_names = list(fallback_provider_names or [])
@@ -171,7 +173,7 @@ class RuleAI:
         check_data = adjudication_result.get("check", {}) if isinstance(adjudication_result, dict) else {}
         required = bool(check_data.get("required"))
         skill_name = check_data.get("skill")
-        difficulty = self._normalize_difficulty(check_data.get("difficulty"))
+        difficulty = coc_rules.normalize_difficulty(check_data.get("difficulty"), empty=coc_rules.DIFFICULTY_NONE)
 
         if not required or not skill_name or difficulty == "无需判定":
             return {
@@ -182,27 +184,10 @@ class RuleAI:
                 "result_description": "自动成功" if skill_name else "无需检定"
             }
 
-        player_skill = get_check_value(skill_name, player_state)
-        threshold = self._get_threshold(player_skill, difficulty)
-        roll = random.randint(1, 100)
-        success = roll <= threshold
-        critical_success = roll <= 5
-        critical_failure = roll >= 96
-
-        result = {
-            "check_type": "skill_check",
-            "skill": skill_name,
-            "difficulty": difficulty,
-            "player_skill": player_skill,
-            "threshold": threshold,
-            "roll": roll,
-            "success": success,
-            "critical_success": critical_success,
-            "critical_failure": critical_failure,
-            "result_description": self._get_result_description(success, critical_success, critical_failure)
-        }
-
-        logger.info(f"[RuleAI] resolve_check: {skill_name} {roll}/{threshold} {'成功' if success else '失败'}")
+        result = coc_rules.roll_skill(skill_name, player_state, difficulty)
+        logger.info(
+            f"[RuleAI] resolve_check: {skill_name} {result['roll']}/{result['threshold']} {result['result_description']}"
+        )
         return result
 
     def resolve_sancheck(self, entity_context: dict, player_san: int, session_manager, session_id: str):
@@ -219,35 +204,14 @@ class RuleAI:
         if session_manager.is_sancheck_triggered(session_id, entity_name):
             return None
 
-        # 解析 "0/3" 格式
-        success_loss, fail_loss = self._parse_sancheck_spec(sancheck_spec)
-
-        # 1d100 检定，阈值 = 当前 SAN
-        threshold = player_san
-        roll = random.randint(1, 100)
-        success = roll <= threshold
-        san_loss = success_loss if success else fail_loss
-
-        # 记录已触发
+        result = coc_rules.roll_sancheck(sancheck_spec, player_san)
+        result["entity_name"] = entity_name
         session_manager.record_sancheck(session_id, entity_name)
-
-        logger.info(f"[RuleAI] resolve_sancheck: {entity_name} {roll}/{threshold} {'成功' if success else '失败'} SAN{san_loss}")
-        return {
-            "check_type": "sancheck",
-            "entity_name": entity_name,
-            "sancheck_spec": sancheck_spec,
-            "threshold": threshold,
-            "roll": roll,
-            "success": success,
-            "san_loss": san_loss,
-        }
-
-    def _parse_sancheck_spec(self, spec: str):
-        """解析 '0/3' → (0, -3)。返回 (success_loss, fail_loss) 均为负数或0。"""
-        parts = str(spec).split("/")
-        success_val = int(parts[0]) if len(parts) > 0 else 0
-        fail_val = int(parts[1]) if len(parts) > 1 else 0
-        return (-abs(success_val), -abs(fail_val))
+        logger.info(
+            f"[RuleAI] resolve_sancheck: {entity_name} {result['roll']}/{result['threshold']} "
+            f"{'成功' if result['success'] else '失败'} SAN{result['san_loss']}"
+        )
+        return result
 
     def build_hard_changes(
         self,
@@ -338,20 +302,22 @@ class RuleAI:
             and bool(location_data.get("has_door"))
         ):
             module_data = (game_state or {}).get("module_data", {}) if isinstance(game_state, dict) else {}
-            pursuer_name = get_primary_pursuer_name(module_data)
-            pursuer_state = ((game_state or {}).get("world_state", {}).get("npcs", {}) or {}).get(pursuer_name, {}) if pursuer_name else {}
-            chase_state = (pursuer_state or {}).get("chase_state", {})
-            if pursuer_name and isinstance(chase_state, dict) and chase_state.get("active"):
+            pursuit = PursuitEngine(self.engine)
+            for entity_id, config in get_configs(module_data).items():
+                if not config.get("door_blocks", True) or not pursuit.active(game_state, entity_id):
+                    continue
                 changes["threat_entity_updates"] = self._merge_nested_dict(
                     changes.get("threat_entity_updates", {}),
                     {
-                        pursuer_name: {
+                        entity_id: {
+                            "location": current_location,
                             "chase_state": {
                                 "active": True,
                                 "status": "blocked",
                                 "target": "player",
                                 "blocked_at": current_location,
                                 "last_target_location": current_location,
+                                "same_location_rounds": 0,
                             }
                         }
                     },
@@ -366,8 +332,8 @@ class RuleAI:
         game_state: dict,
         module_data: dict
     ) -> str:
-        current_location = game_state.get("current_location", "master_bedroom")
-        location_context = build_runtime_location_context(game_state, module_data, current_location)
+        current_location = game_state["current_location"]
+        location_context = build_runtime_location_context(game_state, module_data, current_location, engine=self.engine)
         scene_objects = self._get_scene_objects(game_state, module_data)
         scene_npcs = self._get_scene_npcs(game_state, module_data, player_input=player_input)
         scene_threat_entities = self._get_scene_threat_entities(game_state, module_data)
@@ -393,12 +359,7 @@ class RuleAI:
         prompt = prompt.replace("{inventory}", json.dumps(inventory, ensure_ascii=False))
         prompt = prompt.replace("{clues_found}", json.dumps(clues_found, ensure_ascii=False))
         prompt = prompt.replace("{reachable_locations}", json.dumps(reachable, ensure_ascii=False))
-        threat_chase = (
-            location_context.get("threat_chase")
-            or location_context.get("butler_chase")
-            if isinstance(location_context, dict)
-            else None
-        )
+        threat_chases = location_context.get("threat_chases", {}) if isinstance(location_context, dict) else {}
         prompt += (
             "\n\n# 当前场景威胁实体字段\n"
             f"{json.dumps(prompt_threat_entities, ensure_ascii=False, indent=2)}\n\n"
@@ -411,10 +372,13 @@ class RuleAI:
             "- 如果当前场景NPC字段里没有隔墙NPC，不要擅自推断相邻房间NPC的动静、回应或沉默。\n"
         )
         prompt += (
-            "\n# 当前主要威胁追逐状态补充\n"
-            f"{json.dumps(threat_chase or {}, ensure_ascii=False, indent=2)}\n"
-            "- 如果 threat_chase.active 为 true，说明玩家处于持续追逐压力中。即使主要威胁实体不在当前房间，也要据此理解玩家的逃跑、关门、拖延和阻拦意图。\n"
-            "- 如果当前场景 has_door=true，且玩家表达关门、顶门、抵门、堵门或反锁的意思，在追逐中优先理解为试图把主要威胁实体阻隔在门外。\n"
+            "\n# 各威胁实体追逐状态补充（threat_chases）\n"
+            f"{json.dumps(threat_chases, ensure_ascii=False, indent=2)}\n"
+            f"- 各实体关门阻隔配置：{json.dumps({eid: {'door_blocks': cfg.get('door_blocks', True)} for eid, cfg in get_configs(module_data).items()}, ensure_ascii=False)}\n"
+            "- threat_chases 以实体 ID 为键，每个实体的 active/status、位置与 target 必须分别解读；不能合并成单一追逐或只考虑第一个实体。\n"
+            "- 某实体 active=true 时，即使它不在当前地点，也应按其 target 理解持续追逐压力、移动、关门、拖延和阻拦意图；不能把针对其他目标的追逐改写为追逐玩家。\n"
+            "- 某实体 status=blocked 仅表示它当前受阻，不代表其他实体也受阻或追逐已经结束。\n"
+            "- 如果当前场景 has_door=true，且玩家表达关门、顶门、抵门、堵门或反锁的意思，可理解为尝试阻隔追猎者；只有 pursuit.door_blocks 允许的激活实体会被门阻隔，door_blocks=false 的实体不能被堵门。\n"
         )
         if self.is_dialogue_input(player_input):
             prompt += (
@@ -473,7 +437,7 @@ class RuleAI:
             narrative_history = []
 
         if not narrative_history:
-            return "No prior turns."
+            return "暂无历史回合。"
 
         parts = []
         for entry in narrative_history:
@@ -485,7 +449,7 @@ class RuleAI:
             elif entry:
                 parts.append(str(entry))
 
-        return "\n".join(parts) if parts else "No prior turns."
+        return "\n".join(parts) if parts else "暂无历史回合。"
 
     def _normalize_action_plan(
         self,
@@ -494,8 +458,8 @@ class RuleAI:
         game_state: dict,
         module_data: dict
     ) -> dict:
-        current_location = game_state.get("current_location", "master_bedroom")
-        location_context = build_runtime_location_context(game_state, module_data, current_location)
+        current_location = game_state["current_location"]
+        location_context = build_runtime_location_context(game_state, module_data, current_location, engine=self.engine)
         scene_objects = self._get_scene_objects(game_state, module_data)
         scene_npcs = self._get_scene_npcs(game_state, module_data, player_input=player_input)
         scene_threat_entities = self._get_scene_threat_entities(game_state, module_data)
@@ -547,9 +511,7 @@ class RuleAI:
 
         target_key = normalized_action.get("target_key")
 
-        if isinstance(normalized["object_context"], dict):
-            normalized["object_context"].setdefault("name", normalized_action.get("target_key"))
-        elif target_key and normalized_action.get("target_kind") == "object" and target_key in scene_objects:
+        if target_key and normalized_action.get("target_kind") == "object" and target_key in scene_objects:
             normalized["object_context"] = {"name": target_key, **scene_objects[target_key]}
 
         if isinstance(normalized["threat_entity_context"], dict):
@@ -580,30 +542,12 @@ class RuleAI:
                 }
 
         if isinstance(normalized.get("object_context"), dict):
-            requires = normalized["object_context"].get("requires")
-            if requires and not self._requirements_met(requires, game_state):
-                feasibility["ok"] = False
-                feasibility["reason"] = feasibility["reason"] or "缺少必要条件，暂时无法这样做"
-                normalized["check"] = {
-                    "required": False,
-                    "skill": None,
-                    "difficulty": "无需判定",
-                }
-            access_block_reason = self._get_object_access_block_reason(normalized["object_context"], game_state)
+            access_block_reason = self._get_object_interaction_block_reason(
+                normalized["object_context"], normalized_action.get("verb"), game_state
+            )
             if access_block_reason:
                 feasibility["ok"] = False
-                feasibility["reason"] = feasibility["reason"] or access_block_reason
-                normalized["check"] = {
-                    "required": False,
-                    "skill": None,
-                    "difficulty": "无需判定",
-                }
-
-        if isinstance(normalized.get("object_context"), dict) and not (
-            (normalized["object_context"].get("requires")
-             and not self._requirements_met(normalized["object_context"].get("requires"), game_state))
-            or self._get_object_access_block_reason(normalized["object_context"], game_state)
-        ):
+                feasibility["reason"] = access_block_reason
             normalized["check"] = {"required": False, "skill": None, "difficulty": "无需判定"}
 
         self._apply_close_door_override(normalized, player_input, game_state, module_data)
@@ -641,7 +585,7 @@ class RuleAI:
             check_data = {}
         check_data["required"] = bool(check_data.get("required", False))
         check_data["skill"] = check_data.get("skill")
-        check_data["difficulty"] = self._normalize_difficulty(check_data.get("difficulty"))
+        check_data["difficulty"] = coc_rules.normalize_difficulty(check_data.get("difficulty"), empty=coc_rules.DIFFICULTY_NONE)
         normalized["check"] = check_data
 
         normalized["on_success"] = self._normalize_effect_plan(normalized.get("on_success"))
@@ -671,8 +615,8 @@ class RuleAI:
         game_state: dict,
         module_data: dict
     ) -> dict:
-        current_location = game_state.get("current_location", "master_bedroom")
-        location_context = build_runtime_location_context(game_state, module_data, current_location)
+        current_location = game_state["current_location"]
+        location_context = build_runtime_location_context(game_state, module_data, current_location, engine=self.engine)
         scene_objects = self._get_scene_objects(game_state, module_data)
         scene_npcs = self._get_scene_npcs(game_state, module_data, player_input=player_input)
         scene_threat_entities = self._get_scene_threat_entities(game_state, module_data)
@@ -779,16 +723,7 @@ class RuleAI:
             plan["object_context"] = object_context
             plan["check"] = {"required": False, "skill": None, "difficulty": "无需判定"}
 
-            requires = object_data.get("requires")
-            if requires and not self._requirements_met(requires, game_state):
-                plan["feasibility"]["ok"] = False
-                plan["feasibility"]["reason"] = "缺少必要条件，暂时无法这样做"
-                plan["check"]["required"] = False
-                plan["check"]["skill"] = None
-                plan["check"]["difficulty"] = "无需判定"
-                return plan
-
-            access_block_reason = self._get_object_access_block_reason(object_context, game_state)
+            access_block_reason = self._get_object_interaction_block_reason(object_context, verb, game_state)
             if access_block_reason:
                 plan["feasibility"]["ok"] = False
                 plan["feasibility"]["reason"] = access_block_reason
@@ -976,48 +911,12 @@ class RuleAI:
             candidates[entity_name] = entity_data
         return self._match_target(text, candidates)
 
-    def _requirements_met(self, requirements: Any, game_state: dict) -> bool:
-        requirements = self._ensure_list(requirements)
-        inventory = set(game_state.get("player", {}).get("inventory", []))
-        clues_found = set(game_state.get("world_state", {}).get("clues_found", []))
-        flags = game_state.get("world_state", {}).get("flags", {})
-
-        for requirement in requirements:
-            if requirement in inventory or requirement in clues_found:
-                continue
-            if isinstance(flags, dict) and flags.get(requirement):
-                continue
-            return False
-        return True
-
-    def _get_object_access_block_reason(self, object_context: dict, game_state: dict) -> str:
-        if not isinstance(object_context, dict):
-            return None
-
-        object_location = str(object_context.get("location") or "").strip()
-        object_name = str(object_context.get("name") or "目标物品").strip()
-        module_data = (game_state or {}).get("module_data", {}) if isinstance(game_state, dict) else {}
-        pursuer_name = get_primary_pursuer_name(module_data)
-        pursuer_settings = get_primary_pursuer_settings(module_data)
-        pursuer_messages = pursuer_settings.get("messages", {}) if isinstance(pursuer_settings.get("messages"), dict) else {}
-
-        if object_context.get("requires_primary_pursuer_gone") or object_context.get("requires_butler_gone"):
-            pursuer_location = self._get_npc_location(pursuer_name, game_state) if pursuer_name else ""
-            if object_location and pursuer_location == object_location:
-                template = str(pursuer_messages.get("guarded_object_blocked") or "").strip()
-                if not template:
-                    template = "{object_name}还在{entity_name}的看守范围内，你现在无法靠近"
-                return (
-                    template
-                    .replace("{object_name}", object_name)
-                    .replace("{entity_name}", pursuer_name or "主要威胁实体")
-                )
-
-        requires_npc_absent = self._ensure_list(object_context.get("requires_npc_absent"))
-        for npc_name in requires_npc_absent:
-            if self._get_npc_location(str(npc_name), game_state) == object_location:
-                return f"{npc_name}还在这里，你暂时无法接近{object_name}"
-
+    def _get_object_interaction_block_reason(self, object_context: dict, verb: str, game_state: dict) -> str:
+        if "blocked_when" in object_context and self.engine.evaluate(object_context["blocked_when"], game_state):
+            return "缺少必要条件，暂时无法接近目标"
+        interaction = object_context.get("interactions", {}).get(verb, {})
+        if not self.engine.evaluate(interaction.get("requires_condition"), game_state):
+            return "缺少必要条件，暂时无法这样做"
         return None
 
     def _get_npc_location(self, npc_name: str, game_state: dict) -> str:
@@ -1026,7 +925,7 @@ class RuleAI:
         return str(npc_state.get("location") or "").strip()
 
     def _get_scene_objects(self, game_state: dict, module_data: dict) -> Dict[str, Dict[str, Any]]:
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         location_data = module_data.get("locations", {}).get(current_location, {})
         objects = module_data.get("objects", {})
         scene_objects = {}
@@ -1037,7 +936,7 @@ class RuleAI:
         return scene_objects
 
     def _get_scene_npcs(self, game_state: dict, module_data: dict, player_input: str = "") -> Dict[str, Dict[str, Any]]:
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         npc_states = game_state.get("world_state", {}).get("npcs", {})
         is_dialogue_turn = self.is_dialogue_input(player_input)
         scene_npcs = {}
@@ -1116,7 +1015,7 @@ class RuleAI:
         return scene_npcs
 
     def _get_scene_threat_entities(self, game_state: dict, module_data: dict) -> Dict[str, Dict[str, Any]]:
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         npc_states = game_state.get("world_state", {}).get("npcs", {})
         scene_threat_entities = {}
         for entity_name, entity_data in get_module_threat_entities(module_data).items():
@@ -1211,7 +1110,7 @@ class RuleAI:
         return value[: max(0, limit - 1)] + "…"
 
     def _get_reachable_locations(self, game_state: dict, module_data: dict):
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         graph = self._build_graph(module_data)
         visited = {current_location}
         queue = [current_location]
@@ -1233,6 +1132,7 @@ class RuleAI:
             for location_key, location_data in locations.items()
             if location_data.get("name")
         }
+        name_to_key.update({key: key for key in locations})
         graph = {}
         for location_key, location_data in locations.items():
             neighbors = []
@@ -1303,7 +1203,7 @@ class RuleAI:
         if not isinstance(plan, dict) or not self._is_close_door_action(player_input):
             return
 
-        current_location = game_state.get("current_location", "master_bedroom")
+        current_location = game_state["current_location"]
         location_data = (module_data or {}).get("locations", {}).get(current_location, {})
         has_door = bool((location_data or {}).get("has_door"))
 
@@ -1326,11 +1226,7 @@ class RuleAI:
             feasibility["reason"] = feasibility.get("reason") or "这里没有门可以关上"
             return
 
-        module_data = (game_state or {}).get("module_data", {}) if isinstance(game_state, dict) else {}
-        pursuer_name = get_primary_pursuer_name(module_data)
-        pursuer_state = ((game_state or {}).get("world_state", {}).get("npcs", {}) or {}).get(pursuer_name, {}) if pursuer_name else {}
-        chase_state = (pursuer_state or {}).get("chase_state", {})
-        if isinstance(chase_state, dict) and chase_state.get("active"):
+        if PursuitEngine(self.engine).active(game_state):
             feasibility["ok"] = True
             feasibility["reason"] = None
 
@@ -1390,39 +1286,11 @@ class RuleAI:
             return [value]
         return []
 
-    def _normalize_difficulty(self, difficulty) -> str:
-        text = str(difficulty or "").strip()
-        if not text:
-            return "无需判定"
-        if "无需判定" in text or "直接成功" in text or "自动成功" in text:
-            return "无需判定"
-        if "极难" in text:
-            return "极难"
-        if "困难" in text:
-            return "困难"
-        return "普通"
-
-    def _get_threshold(self, player_skill: int, difficulty: str) -> int:
-        if difficulty == "困难":
-            return max(1, player_skill // 2)
-        if difficulty == "极难":
-            return max(1, player_skill // 5)
-        return player_skill
-
-    def _get_result_description(self, success, critical_success, critical_failure):
-        if critical_success:
-            return "大成功"
-        if critical_failure:
-            return "大失败"
-        if success:
-            return "成功"
-        return "失败"
-
     def resolve_assist_check(self, player_result: dict, npc_name: str, npc_skills: dict, skill: str, difficulty: str) -> dict:
         """NPC协助检定：NPC独立投骰，任一成功则整体成功。"""
         npc_skill_value = int(npc_skills.get(skill, 30))
-        threshold = self._get_threshold(npc_skill_value, difficulty)
-        roll = random.randint(1, 100)
+        threshold = coc_rules.get_threshold(npc_skill_value, difficulty)
+        roll = coc_rules.roll_d100()
         npc_success = roll <= threshold
 
         npc_roll = {

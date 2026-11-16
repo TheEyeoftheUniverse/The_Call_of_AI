@@ -3,6 +3,8 @@ import re
 from typing import Any, Dict, List
 
 from .placeholder_resolver import format_upcoming_checks, strip_check_results
+from .pursuit import PursuitEngine
+from .registry import get_default_engine
 
 
 DEFAULT_RUNTIME_MEMORY_TEMPLATE: Dict[str, Any] = {
@@ -190,37 +192,6 @@ def get_entity_profile_text(entity_data: dict = None, key: str = "") -> str:
     if text:
         return text
     return str(entity_data.get(field) or "").strip()
-
-
-def get_primary_pursuer_settings(module_data: dict) -> Dict[str, Any]:
-    mechanics = (module_data or {}).get("mechanics", {})
-    if not isinstance(mechanics, dict):
-        return {}
-    primary_pursuer = mechanics.get("primary_pursuer", {})
-    return primary_pursuer if isinstance(primary_pursuer, dict) else {}
-
-
-def get_primary_pursuer_name(module_data: dict) -> str:
-    settings = get_primary_pursuer_settings(module_data)
-    configured = str(settings.get("entity_name") or settings.get("entity") or "").strip()
-    if configured:
-        return configured
-
-    explicit_threats = (module_data or {}).get("threat_entities", {})
-    if isinstance(explicit_threats, dict):
-        for entity_name, entity_data in explicit_threats.items():
-            if isinstance(entity_data, dict) and entity_data.get("is_primary_pursuer"):
-                return str(entity_name).strip()
-        if len(explicit_threats) == 1:
-            return str(next(iter(explicit_threats))).strip()
-
-    legacy_npcs = (module_data or {}).get("npcs", {})
-    if isinstance(legacy_npcs, dict):
-        for entity_name, entity_data in legacy_npcs.items():
-            if isinstance(entity_data, dict) and entity_data.get("is_primary_pursuer"):
-                return str(entity_name).strip()
-
-    return ""
 
 
 def normalize_module_data(module_data: dict) -> Dict[str, Any]:
@@ -414,11 +385,10 @@ def get_module_npcs(module_data: dict) -> Dict[str, Dict[str, Any]]:
     if not isinstance(npcs, dict):
         return {}
 
-    primary_pursuer_name = get_primary_pursuer_name(module_data)
     normalized_npcs = {}
     for npc_name, npc_data in npcs.items():
         normalized = _normalize_entity_record(npc_name, npc_data)
-        if not normalized or is_threat_entity(npc_name, normalized) or (primary_pursuer_name and npc_name == primary_pursuer_name):
+        if not normalized or is_threat_entity(npc_name, normalized):
             continue
         normalized_npcs[npc_name] = normalized
     return normalized_npcs
@@ -426,18 +396,6 @@ def get_module_npcs(module_data: dict) -> Dict[str, Dict[str, Any]]:
 
 def get_module_threat_entities(module_data: dict) -> Dict[str, Dict[str, Any]]:
     threat_entities = {}
-    primary_pursuer_name = get_primary_pursuer_name(module_data)
-
-    legacy_npcs = (module_data or {}).get("npcs", {})
-    if isinstance(legacy_npcs, dict):
-        for entity_name, entity_data in legacy_npcs.items():
-            normalized = _normalize_entity_record(entity_name, entity_data)
-            if normalized and (
-                is_threat_entity(entity_name, normalized)
-                or (primary_pursuer_name and entity_name == primary_pursuer_name)
-            ):
-                threat_entities[entity_name] = normalized
-
     explicit_threats = (module_data or {}).get("threat_entities", {})
     if isinstance(explicit_threats, dict):
         for entity_name, entity_data in explicit_threats.items():
@@ -503,8 +461,9 @@ def build_runtime_location_context(
     module_data: Dict[str, Any],
     location_key: str = None,
     resolved_placeholders: Dict[str, Any] = None,
+    engine=None,
 ) -> Dict[str, Any]:
-    current_location = location_key or (game_state or {}).get("current_location", "master_bedroom")
+    current_location = location_key or game_state["current_location"]
     raw_location_context = (module_data or {}).get("locations", {}).get(current_location, {})
     if not isinstance(raw_location_context, dict):
         return {}
@@ -540,40 +499,11 @@ def build_runtime_location_context(
     location_context["threat_present"] = bool(present_threats)
     location_context["entity_present"] = bool(present_npcs or present_threats)
     location_context["threat_entities"] = list(present_threats)
-    primary_pursuer_name = get_primary_pursuer_name(module_data)
-    pursuer_state = ((game_state or {}).get("world_state", {}).get("npcs", {}) or {}).get(primary_pursuer_name, {})
-    chase_state = (pursuer_state or {}).get("chase_state", {})
-    if isinstance(chase_state, dict) and chase_state.get("active"):
-        current_loc = current_location
-        pursuer_location = str((pursuer_state or {}).get("location") or "").strip()
-        status = str(chase_state.get("status") or "idle")
-        blocked_at = ""
-        contact_location = pursuer_location
-        if status == "blocked":
-            blocked_at = str(chase_state.get("blocked_at") or pursuer_location or "").strip()
-            contact_location = ""
-        relation = "unknown"
-        if pursuer_location and current_loc:
-            if contact_location and contact_location == current_loc:
-                relation = "same_room"
-            elif blocked_at and blocked_at == current_loc:
-                relation = "blocked_outside_current_room"
-            else:
-                relation = "separate_rooms"
-        chase_context = {
-            "active": True,
-            "status": status,
-            "target": chase_state.get("target"),
-            "entity_name": primary_pursuer_name or None,
-            "entity_location": pursuer_location or None,
-            "contact_location": contact_location or None,
-            "guard_room": blocked_at or None,
-            "player_location": current_loc,
-            "blocked_at": blocked_at or None,
-            "player_relation": relation,
-        }
-        location_context["threat_chase"] = chase_context
-        location_context["butler_chase"] = chase_context
+    context_state = {**game_state, "current_location": current_location, "module_data": module_data}
+    engine = engine or get_default_engine()
+    location_context["threat_chases"] = PursuitEngine(engine).contexts(context_state)
+    location_context["extensions"] = engine.build_ai_context(context_state)
+    location_context["effect_notes"] = list(game_state.get("effect_notes", []))
 
     location_context["upcoming_checks"] = format_upcoming_checks(
         module_data,
@@ -700,7 +630,7 @@ def build_adjacent_locations_context(
     location_key: str = None,
 ) -> List[Dict[str, Any]]:
     """构建当前场景相邻场景的上下文列表（仅description + 门状态）。"""
-    current_location = location_key or (game_state or {}).get("current_location", "master_bedroom")
+    current_location = location_key or game_state["current_location"]
     locations = (module_data or {}).get("locations", {})
     current_loc_data = locations.get(current_location, {})
     if not isinstance(current_loc_data, dict):
@@ -712,12 +642,14 @@ def build_adjacent_locations_context(
         name = (loc_data if isinstance(loc_data, dict) else {}).get("name", "")
         if name:
             name_to_key[name] = key
+    name_to_key.update({key: key for key in locations})
 
     visited = (game_state or {}).get("visited_locations", [])
     exits = current_loc_data.get("exits", [])
 
     adjacent = []
-    for exit_name in exits:
+    for exit_entry in exits:
+        exit_name = normalize_exit_entry(exit_entry)["to"]
         adj_key = name_to_key.get(exit_name)
         if not adj_key or adj_key not in locations:
             continue

@@ -3,6 +3,7 @@
         "name": "门缝",
         "module_type": "单人短模",
         "target_rounds": 30,
+        "start_location": "master_bedroom",
         "description": "深夜，你在一间陌生的老宅卧室中醒来。门缝透出走廊微弱的光，窗外是无尽的平原。",
         "stages": "第一阶段：初期探索，玩家在二楼探索，获得基本信息（1~10轮）；第二阶段：深入探索，玩家可能前往一楼，可能与NPC交流获得更多情报（11~20轮）；第三阶段：执行计划，玩家可能找到了能离开这里的方式，正在执行逃离计划（21~30轮）",
         "atmosphere_guide": {
@@ -16,18 +17,36 @@
         "prompt_context": "此字段由节奏AI动态生成，包含当前场景、可交互物品、NPC等信息。模组设计者无需手动填写。",
         "opening": "昨日，你买下了一处足够便宜的房屋，当晚就得以在主卧里睡下；\n\n然后，你忽然在深夜中醒来，房屋的布局变得陈旧且陌生。\n\n不合适的枕头与坚硬的床垫带来全身酸痛的疲惫感，而空气中弥漫的沉默，不断地从四面八方压迫着你的思考... "
     },
-    "mechanics": {
-        "primary_pursuer": {
-            "entity_name": "管家",
-            "warning_location": "living_room",
-            "messages": {
-                "not_pursuing": "{entity_name}当前没有在追逐你",
-                "door_blocked_success": "你及时关上了门，暂时把{entity_name}拦在了外面。",
-                "movement_restricted": "{entity_name}已被激活。现在你只能逐格移动到相邻场景。",
-                "dodge_fail": "你试图从{entity_name}身边脱身，却被那具不自然的人形慢慢逼住。下一瞬，它强迫你迎上了那道目光。",
-                "guarded_object_blocked": "{object_name}还在{entity_name}的看守范围内，你现在无法靠近"
-            }
-        }
+    "player_defaults": {
+        "name": "调查员",
+        "san": 65,
+        "san_max": 99,
+        "hp": 12,
+        "hp_max": 12,
+        "mp": 11,
+        "mp_max": 11,
+        "luck": 50,
+        "era": "modern",
+        "era_custom": "",
+        "skills": {
+            "侦查": 60,
+            "图书馆": 60,
+            "聆听": 50,
+            "教育": 60,
+            "心理学": 50,
+            "说服": 50,
+            "话术": 40,
+            "潜行": 40,
+            "斗殴": 45,
+            "闪避": 30
+        },
+        "inventory": [
+            "手电筒"
+        ]
+    },
+    "initial_flags": {
+        "door_unlocked": false,
+        "truth_revealed": false
     },
     "locations": {
         "master_bedroom": {
@@ -174,12 +193,6 @@
         "living_room": {
             "name": "客厅",
             "description": "客厅十分宽敞，与一楼走廊之间没有门隔开。家具上积满了灰尘，茶几上放着一部老式电话，空气安静得近乎凝滞。",
-            "first_entry_blocked": {
-                "flag": "butler_living_room_warning_shown",
-                "text": "你刚想踏进客厅。\n\n客厅内不远处，一道人形的背部在你脚掌落地的瞬间，发生了极其轻微的位移——<glitch>脊椎中段的某个位置，像被折断的竹节那样，朝一个不该存在的方向弯折了一寸。</glitch>\n\n它没有动。不，它动了。但那个动作不属于任何一种你认知中的“转身”或“侧耳”，如果一个人的身体要做出那样的形态，他的肋骨应该已经刺穿了皮肤——\n\n你下意识地、猛地收回了脚，退出了客厅。<inject-input>快逃快逃快逃快逃快逃快逃快逃快逃快逃快逃快逃</inject-input>",
-                "reason_flag": "butler_living_room_warning_reason",
-                "reason_value": "player_attempted_first_entry_to_living_room"
-            },
             "threat_present_description": "当玩家再次踏入客厅时，那个类似于人的身影仍然站在客厅入口不远处。原本，它始终背对着玩家，一动不动地凝视着茶几上的老式电话，但会在玩家正式踏入客厅后，表现得被玩家所吸引，试图以一种极度不自然的走路方式靠近玩家，走得很慢但因身高很高（一米九二）极具压迫感。管家不会说话，也不会对触碰有反应。重点描写管家的非人感，也可通过昏暗的客厅灯营造恐怖氛围。建议在此处使用演出效果。",
             "sancheck": "1/3",
             "objects": [
@@ -193,7 +206,6 @@
             ],
             "floor": 1,
             "has_door": false,
-            "has_butler": true,
             "atmosphere": 0.75,
             "npc_reactions": {
                 "艾米莉": {
@@ -255,8 +267,13 @@
             ],
             "floor": 1,
             "atmosphere": 0.8,
-            "is_ending_location": true,
-            "ending_id": "getlost",
+            "on_enter": {
+                "effects": {
+                    "trigger_ending": {
+                        "id": "getlost"
+                    }
+                }
+            },
             "npc_reactions": {
                 "艾米莉": {
                     "follow_arrival": "她想出门。",
@@ -299,16 +316,13 @@
         "ritual_chamber": {
             "name": "仪式现场",
             "hidden_name": "暗门后的空间",
-            "hidden": true,
-            "reveal_conditions": {
-                "node_visible": [
+            "visible_when": {
+                "any": [
                     "改造蓝图",
                     "艾米莉的调查报告"
-                ],
-                "true_name": [
-                    "仪式笔记"
                 ]
             },
+            "true_name_when": "仪式笔记",
             "description": "你终于来到了暗门后的密室。地面上画着复杂的召唤阵，粗绳从四个方向延伸，束缚着中央的符咒地毯。空气中弥漫着令人作呕的气息，不知道是来源于地面上的暗红色，还是别的什么。",
             "objects": [
                 "召唤阵",
@@ -336,13 +350,10 @@
         },
         "black_pit": {
             "name": "纯黑地洞",
-            "hidden": true,
-            "show_name_when_visible": true,
-            "reveal_conditions": {
-                "node_visible": [
-                    "ritual_destroyed"
-                ]
+            "visible_when": {
+                "flag": "ritual_destroyed"
             },
+            "show_name_when_visible": true,
             "description": "符咒地毯焚毁后，中央的地面向下塌开，露出一个吞没所有光线的圆形深洞。洞口下方没有火光，没有回声，也看不见任何尽头，像一块被撕开的纯黑缺口。",
             "objects": [],
             "exits": [
@@ -350,8 +361,13 @@
             ],
             "floor": -2,
             "atmosphere": 1,
-            "is_ending_location": true,
-            "ending_id": "escaped",
+            "on_enter": {
+                "effects": {
+                    "trigger_ending": {
+                        "id": "escaped"
+                    }
+                }
+            },
             "npc_reactions": {
                 "艾米莉": {
                     "follow_arrival": "她被困在这太久了，因此愿意一试。",
@@ -367,13 +383,8 @@
         "emily_exit": {
             "name": "艾米莉标出的出口",
             "hidden_name": "纯黑地洞",
-            "hidden": true,
+            "visible_when": "艾米莉的调查报告",
             "show_name_when_visible": true,
-            "reveal_conditions": {
-                "node_visible": [
-                    "艾米莉的调查报告"
-                ]
-            },
             "description": "艾米莉在独立调查后为你标出的出口。它吞没所有光线，像另一处通往外界的纯黑地洞。",
             "objects": [],
             "exits": [
@@ -381,8 +392,13 @@
             ],
             "floor": -1,
             "atmosphere": 1,
-            "is_ending_location": true,
-            "ending_id": "emily_escaped",
+            "on_enter": {
+                "effects": {
+                    "trigger_ending": {
+                        "id": "emily_escaped"
+                    }
+                }
+            },
             "npc_reactions": {
                 "艾米莉": {
                     "follow_arrival": "她被困在这太久了，因此愿意一试。",
@@ -464,7 +480,14 @@
             "location": "living_room",
             "sancheck": "1/1",
             "can_take": false,
-            "requires_primary_pursuer_gone": true,
+            "blocked_when": {
+                "npc": {
+                    "id": "管家",
+                    "field": "location",
+                    "op": "==",
+                    "value": "living_room"
+                }
+            },
             "atmosphere": 0.55,
             "npc_reactions": {
                 "艾米莉": {
@@ -481,7 +504,14 @@
             "location": "living_room",
             "can_take": true,
             "used_for": "找到仪式现场",
-            "requires_primary_pursuer_gone": true,
+            "blocked_when": {
+                "npc": {
+                    "id": "管家",
+                    "field": "location",
+                    "op": "==",
+                    "value": "living_room"
+                }
+            },
             "atmosphere": 0.5,
             "npc_reactions": {
                 "艾米莉": {
@@ -563,10 +593,14 @@
                     "comment": "她会疑惑暗门算门吗？考虑到进去里面就关不上了，所以不算吧。"
                 }
             },
-            "requires_any": [
-                "改造蓝图",
-                "艾米莉的调查报告"
-            ],
+            "blocked_when": {
+                "not": {
+                    "any": [
+                        "改造蓝图",
+                        "艾米莉的调查报告"
+                    ]
+                }
+            },
             "examine_text": "根据蓝图的指示才能找到西侧墙壁的第三块砖，按下去后，墙壁会发出沉闷的响声，一扇暗门缓缓打开，露出后面黑暗的通道。"
         },
         "粗绳": {
@@ -574,9 +608,21 @@
             "location": "ritual_chamber",
             "sancheck": "0/2",
             "can_take": false,
-            "requires": [
-                "刀具"
-            ],
+            "interactions": {
+                "destroy": {
+                    "requires_condition": {
+                        "has_item": "刀具"
+                    },
+                    "effects": {
+                        "set_flags": {
+                            "粗绳已切断": true
+                        },
+                        "add_clues": [
+                            "粗绳已切断"
+                        ]
+                    }
+                }
+            },
             "destroyable": true,
             "atmosphere": 0.75,
             "npc_reactions": {
@@ -592,10 +638,24 @@
             "location": "ritual_chamber",
             "sancheck": "0/2",
             "can_take": false,
-            "requires": [
-                "打火机和一些易燃物",
-                "粗绳已切断"
-            ],
+            "interactions": {
+                "destroy": {
+                    "requires_condition": [
+                        "打火机和一些易燃物",
+                        "粗绳已切断"
+                    ],
+                    "effects": {
+                        "set_flags": {
+                            "ritual_destroyed": true,
+                            "carpet_burned": true,
+                            "符咒地毯已焚毁": true
+                        },
+                        "add_clues": [
+                            "已破坏仪式"
+                        ]
+                    }
+                }
+            },
             "destroyable": true,
             "atmosphere": 0.95,
             "npc_reactions": {
@@ -775,6 +835,7 @@
         "lure_butler_to_guest_bedroom": {
             "actor": "艾米莉",
             "kind": "decoy",
+            "target_entity": "管家",
             "trigger_description": "玩家希望艾米莉去引开管家，将管家吸引到次卧附近，以便玩家独自调查客厅或其他区域",
             "on_start_note": "玩家必须要在主卧等候艾米莉去完成这件事，这是为了便于后续的隔墙交流；然后，艾米莉才会去客厅吸引管家的注意力，并诱导至次卧方向",
             "requirements": {
@@ -792,6 +853,7 @@
         "cooperative_escape": {
             "actor": "艾米莉",
             "kind": "cooperative_escape",
+            "target_entity": "管家",
             "trigger_description": "艾米莉在次卧汇报完调查结果后，玩家明确答应与艾米莉一起逃离，同意由她引开管家，以让玩家离开主卧，解救玩家。",
             "on_start_note": "艾米莉从次卧走出，进入二楼走廊，吸引管家的实现，让管家的目标变成她；玩家在主卧获得了行动窗口。",
             "requirements": {
@@ -819,8 +881,11 @@
         "master_bedroom_peek": {
             "parent_location": "master_bedroom",
             "display_name": "门缝",
-            "visible_when": {
-                "guard_room_is_parent": true
+            "when": {
+                "entity_guarding": {
+                    "entity": "管家",
+                    "location": "master_bedroom"
+                }
             },
             "trigger_keywords": [
                 "门缝",
@@ -830,15 +895,24 @@
                 "贴近门缝",
                 "窥视门外"
             ],
-            "first_enter_warning_flag": "master_bedroom_peek_warned",
-            "first_enter_text": "你刚想试着贴近门缝，以窥视那道身影是否还在门外，就感觉后颈一阵发冷——你没敢看，直觉也告诉你不该看。",
-            "ending_on_reenter": "door_peek_gaze"
+            "first_entry_blocked": {
+                "flag": "master_bedroom_peek_warned",
+                "text": "你刚想试着贴近门缝，以窥视那道身影是否还在门外，就感觉后颈一阵发冷——你没敢看，直觉也告诉你不该看。"
+            },
+            "effects": {
+                "trigger_ending": {
+                    "id": "door_peek_gaze"
+                }
+            }
         },
         "guest_bedroom_peek": {
             "parent_location": "guest_bedroom",
             "display_name": "门缝",
-            "visible_when": {
-                "guard_room_is_parent": true
+            "when": {
+                "entity_guarding": {
+                    "entity": "管家",
+                    "location": "guest_bedroom"
+                }
             },
             "trigger_keywords": [
                 "门缝",
@@ -848,15 +922,24 @@
                 "贴近门缝",
                 "窥视门外"
             ],
-            "first_enter_warning_flag": "guest_bedroom_peek_warned",
-            "first_enter_text": "你靠近门缝的瞬间，门外那种不属于活人的静默几乎沿着门板渗了进来，你感觉后背一阵阴冷——你没敢看，直觉也告诉你不该看。",
-            "ending_on_reenter": "door_peek_gaze"
+            "first_entry_blocked": {
+                "flag": "guest_bedroom_peek_warned",
+                "text": "你靠近门缝的瞬间，门外那种不属于活人的静默几乎沿着门板渗了进来，你感觉后背一阵阴冷——你没敢看，直觉也告诉你不该看。"
+            },
+            "effects": {
+                "trigger_ending": {
+                    "id": "door_peek_gaze"
+                }
+            }
         },
         "study_peek": {
             "parent_location": "study",
             "display_name": "门缝",
-            "visible_when": {
-                "guard_room_is_parent": true
+            "when": {
+                "entity_guarding": {
+                    "entity": "管家",
+                    "location": "study"
+                }
             },
             "trigger_keywords": [
                 "门缝",
@@ -866,17 +949,21 @@
                 "贴近门缝",
                 "窥视门外"
             ],
-            "first_enter_warning_flag": "study_peek_warned",
-            "first_enter_text": "你贴近书房门缝时，门外没有脚步，也没有呼吸声，安静得让你毛骨悚然——你没敢看，直觉也告诉你不该看。",
-            "ending_on_reenter": "door_peek_gaze"
+            "first_entry_blocked": {
+                "flag": "study_peek_warned",
+                "text": "你贴近书房门缝时，门外没有脚步，也没有呼吸声，安静得让你毛骨悚然——你没敢看，直觉也告诉你不该看。"
+            },
+            "effects": {
+                "trigger_ending": {
+                    "id": "door_peek_gaze"
+                }
+            }
         },
         "kitchen_suicide": {
             "parent_location": "kitchen",
             "display_name": "以刀自尽",
-            "visible_when": {
-                "requires_inventory": [
-                    "刀具"
-                ]
+            "when": {
+                "has_item": "刀具"
             },
             "trigger_keywords": [
                 "自尽",
@@ -886,16 +973,94 @@
                 "拿刀割喉",
                 "了结自己"
             ],
-            "first_enter_warning_flag": "master_bedroom_peek_warned",
-            "first_enter_text": "你忽然有一个想法，既然这里根本没有实质意义上的出口，有的只有隔绝的寂静与未知的恐惧。那你到底还在这里努力些什么呢？……",
-            "ending_on_enter": "amnesia"
+            "first_entry_blocked": {
+                "flag": "kitchen_suicide_warned",
+                "text": "你忽然有一个想法，既然这里根本没有实质意义上的出口，有的只有隔绝的寂静与未知的恐惧。那你到底还在这里努力些什么呢？……"
+            },
+            "effects": {
+                "trigger_ending": {
+                    "id": "amnesia"
+                }
+            }
         }
     },
     "threat_entities": {
         "管家": {
             "name": "管家",
             "location": "living_room",
-            "is_primary_pursuer": true,
+            "pursuit": {
+                "behavior": "hunter",
+                "activation": {
+                    "on_enter": [
+                        "living_room"
+                    ],
+                    "on_action": {
+                        "at": [
+                            "living_room"
+                        ],
+                        "keywords": [
+                            "往里走",
+                            "继续深入",
+                            "靠近",
+                            "接近",
+                            "逼近",
+                            "走近",
+                            "上前",
+                            "往前",
+                            "向前",
+                            "深入",
+                            "move closer",
+                            "approach",
+                            "go deeper",
+                            "step forward"
+                        ]
+                    },
+                    "first_entry_warning": {
+                        "flag": "butler_living_room_warning_shown",
+                        "text": "你刚想踏进客厅。\n\n客厅内不远处，一道人形的背部在你脚掌落地的瞬间，发生了极其轻微的位移——<glitch>脊椎中段的某个位置，像被折断的竹节那样，朝一个不该存在的方向弯折了一寸。</glitch>\n\n它没有动。不，它动了。但那个动作不属于任何一种你认知中的“转身”或“侧耳”，如果一个人的身体要做出那样的形态，他的肋骨应该已经刺穿了皮肤——\n\n你下意识地、猛地收回了脚，退出了客厅。<inject-input>快逃快逃快逃快逃快逃快逃快逃快逃快逃快逃快逃</inject-input>",
+                        "reason_flag": "butler_living_room_warning_reason",
+                        "reason_value": "player_attempted_first_entry_to_living_room"
+                    }
+                },
+                "first_move_delay": 1,
+                "capture_after_rounds": 2,
+                "door_blocks": true,
+                "dodge": {
+                    "skill": "闪避",
+                    "difficulty": "普通"
+                },
+                "danger_marker_when": {
+                    "any": [
+                        {
+                            "entity_active": "管家"
+                        },
+                        {
+                            "flag": "butler_living_room_warning_shown"
+                        }
+                    ]
+                },
+                "on_capture": {
+                    "effects": {
+                        "set_flags": {
+                            "butler_gaze": true
+                        },
+                        "trigger_ending": {
+                            "id": "insane",
+                            "variant": "butler_gaze"
+                        }
+                    }
+                },
+                "messages": {
+                    "not_pursuing": "{entity_name}当前没有在追逐你",
+                    "door_blocked": "你及时关上了门，暂时把{entity_name}拦在了外面。",
+                    "movement_restricted": "{entity_name}已被激活。现在你只能逐格移动到相邻场景。",
+                    "dodge_fail": "你试图从{entity_name}身边脱身，却被那具不自然的人形慢慢逼住。下一瞬，它强迫你迎上了那道目光。",
+                    "dodge_success": "你在那具迟缓却精准的人形逼近前猛地侧身，从它的封锁里惊险脱出。",
+                    "guarded_room_blocked": "{entity_name}还守在门后。现在开门，只会把自己送进它的视线里。",
+                    "opened_guarded_door": "你一推开门，那道早已守在门外的视线立刻迎了上来。",
+                    "guarded_object_blocked": "{object_name}还在{entity_name}的看守范围内，你现在无法靠近"
+                }
+            },
             "initial_attitude": "中立",
             "is_hostile": true,
             "is_threat_entity": true,
@@ -929,16 +1094,9 @@
             "atmosphere": 0.9
         }
     },
-    "escape_conditions": {
-        "minimum_progress": 0.8,
-        "required_items": [
-            "已破坏仪式"
-        ]
-    },
     "endings": {
         "influence_dimensions": {
             "description": "以下维度将传递给文案AI，由AI生成开放式后日谈结局",
-            "pause_advance_when": "butler_gaze",
             "dimensions": {
                 "escape_success": {
                     "default": false,
@@ -953,7 +1111,18 @@
                     "default": false,
                     "description": "艾米莉是否与玩家一同逃脱（companion_mode为follow且在同一地点）",
                     "affects": "艾米莉的命运与后日谈。艾米莉与玩家并非同一时代的人——她来自约50年前，被困在中间带至今。若一同逃脱回到现实，玩家会发现她已是一位老人；她找了主角很久却从未找到，直到主角如今找上她。AI应根据艾米莉的信任值（trust_level）决定后日谈中她对玩家的态度和两人重逢的氛围。",
-                    "source": "npc_same_location",
+                    "source": {
+                        "condition": {
+                            "any": [
+                                {
+                                    "flag": "npc_together"
+                                },
+                                {
+                                    "npc_with_player": "艾米莉"
+                                }
+                            ]
+                        }
+                    },
                     "applicable_endings": [
                         "escaped",
                         "emily_escaped"
@@ -963,7 +1132,9 @@
                     "default": 65,
                     "description": "逃离时的理智值(0-65)",
                     "affects": "玩家的心理创伤程度",
-                    "source": "player.san",
+                    "source": {
+                        "stat": "player.san"
+                    },
                     "applicable_endings": [
                         "escaped",
                         "emily_escaped"
@@ -973,7 +1144,9 @@
                     "default": 0,
                     "description": "使用了多少轮次",
                     "affects": "在中间带停留的时间对心理的影响",
-                    "source": "round_count",
+                    "source": {
+                        "round": {}
+                    },
                     "applicable_endings": [
                         "escaped",
                         "emily_escaped"
@@ -983,19 +1156,23 @@
                     "default": false,
                     "description": "是否与管家对视",
                     "affects": "疯狂结局子类型",
-                    "equivalent_flags": [
-                        "butler_gaze"
-                    ],
                     "applicable_endings": [
                         "insane",
                         "door_peek_gaze"
-                    ]
+                    ],
+                    "source": {
+                        "condition": {
+                            "flag": "butler_gaze"
+                        }
+                    }
                 },
                 "emily_trust": {
                     "default": 0,
                     "description": "艾米莉的信任值",
                     "affects": "后日谈中艾米莉对玩家的态度和重逢氛围",
-                    "source": "npc_runtime.艾米莉.trust_level",
+                    "source": {
+                        "stat": "world_state.npcs.艾米莉.trust_level"
+                    },
                     "applicable_endings": [
                         "escaped",
                         "emily_escaped"
@@ -1005,52 +1182,72 @@
         },
         "ending_conditions": {
             "insane": {
-                "trigger": "butler_gaze===true OR san_remaining<=0",
-                "priority": 1,
                 "description": "疯狂结局：玩家永久疯狂了，彻底迷失在了这个世界，再也无人知晓玩家的下落。达成此结局的情况通常是与管家对视了，与管家对视进入该结局的情况，需要极力渲染管家的非人恐怖感。例子：玩家吸引管家到主卧房门前停留，但打开了门缝，通过门缝试着查看管家是否离去时，会跟管家对上视线————管家会以一种极度扭曲身形的姿势把头移动到玩家的目光前，如果玩家是因此疯狂，这个场景需要详细描写，以给玩家留下深刻的印象。需要注意的是，除了主动打开门缝的情况，其他情况不主动看管家的脸就不会触发对视。而打开门缝这个行为会让管家的视线覆盖整个门缝，因此才会造成这样的结果。",
-                "hardcoded_text_butler_gaze": "你没能完成一次完整的退避，被它拦住了去路。<paragraph=2000ms><glitch>它扭曲诡异的走路动作不符合任何你对“移动”的理解。</glitch></paragraph><paragraph=2000ms><glitch>它背对着你的头部以一种关节不该存在的方式朝你的方向偏转。</glitch></paragraph><paragraph=1500ms>你看到了。</paragraph><paragraph=1000ms>你看到了。</paragraph><paragraph=700ms>你看到了。</paragraph><paragraph=400ms>你看到了。</paragraph><paragraph=100ms>你看到了。</paragraph><paragraph=100ms>你看到了。</paragraph><paragraph=100ms>你看到了。</paragraph><paragraph=50ms>你看到了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>……</paragraph>",
-                "hardcoded_text_san_zero": "你的理智已经完全崩溃。那些不该被人类认知的东西一点一点侵蚀着你的思维，直到最后一丝清明也被吞没。你的双眼失去了焦距，嘴角挂着无意义的微笑。这个世界对你而言，已经不再有任何意义。<inject-input> 太好了！</inject-input>",
+                "variants": {
+                    "butler_gaze": {
+                        "hardcoded_text": "你没能完成一次完整的退避，被它拦住了去路。<paragraph=2000ms><glitch>它扭曲诡异的走路动作不符合任何你对“移动”的理解。</glitch></paragraph><paragraph=2000ms><glitch>它背对着你的头部以一种关节不该存在的方式朝你的方向偏转。</glitch></paragraph><paragraph=1500ms>你看到了。</paragraph><paragraph=1000ms>你看到了。</paragraph><paragraph=700ms>你看到了。</paragraph><paragraph=400ms>你看到了。</paragraph><paragraph=100ms>你看到了。</paragraph><paragraph=100ms>你看到了。</paragraph><paragraph=100ms>你看到了。</paragraph><paragraph=50ms>你看到了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>看见你了。</paragraph><paragraph=50ms>……</paragraph>"
+                    },
+                    "san_zero": {
+                        "hardcoded_text": "你的理智已经完全崩溃。那些不该被人类认知的东西一点一点侵蚀着你的思维，直到最后一丝清明也被吞没。你的双眼失去了焦距，嘴角挂着无意义的微笑。这个世界对你而言，已经不再有任何意义。<inject-input> 太好了！</inject-input>"
+                    }
+                },
                 "display_name": "疯狂结局",
                 "overlay_text": "你的意识已被吞噬。"
             },
             "amnesia": {
-                "trigger": "amnesia===true AND escape_success===true",
-                "priority": 2,
                 "description": "你举起刀，让那冒着寒光的，过分锋利的尖对准你的心脏。",
                 "display_name": "失忆结局",
                 "overlay_text": "你忘记了一切。"
             },
             "door_peek_gaze": {
-                "trigger": "",
-                "priority": 2,
                 "description": "窥视门缝结局：在管家守门时执意透过门缝窥视，最终与那道不该被看见的视线相撞。",
-                "hardcoded_text": "你还是把眼睛贴上了那道狭窄的门缝。起初，门外什么都没有，只有一片静得过分的昏暗。<paragraph=2500ms>然后，一种完全不属于人类骨骼的扭动声，几乎贴着门板响了起来。</paragraph><paragraph=2500ms><glitch>门外那道高大的人形没有转身，没有迈步，却像把整条脊柱一节一节拧断那样，将本该在更高处的头颅硬生生扭到你面前——</glitch></paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>……</paragraph>",
+                "variants": {
+                    "default": {
+                        "hardcoded_text": "你还是把眼睛贴上了那道狭窄的门缝。起初，门外什么都没有，只有一片静得过分的昏暗。<paragraph=2500ms>然后，一种完全不属于人类骨骼的扭动声，几乎贴着门板响了起来。</paragraph><paragraph=2500ms><glitch>门外那道高大的人形没有转身，没有迈步，却像把整条脊柱一节一节拧断那样，将本该在更高处的头颅硬生生扭到你面前——</glitch></paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>它看见你了</paragraph><paragraph=50ms>……</paragraph>"
+                    }
+                },
                 "display_name": "凝视结局",
                 "overlay_text": "你不该看的。"
             },
             "escaped": {
-                "trigger": "escape_success===true AND amnesia===false",
-                "priority": 3,
                 "description": "逃脱结局：仪式焚毁后，进入纯黑地洞，脱离中间带。",
-                "hardcoded_text": "你扑向那道在仪式残骸中央张开的纯黑地洞。下坠的瞬间，身后的震动、热浪和那栋房子的压迫感一下子被拉远，像整片中间带都在你身后塌陷。黑暗彻底吞没了你的视野。",
+                "variants": {
+                    "default": {
+                        "hardcoded_text": "你扑向那道在仪式残骸中央张开的纯黑地洞。下坠的瞬间，身后的震动、热浪和那栋房子的压迫感一下子被拉远，像整片中间带都在你身后塌陷。黑暗彻底吞没了你的视野。"
+                    }
+                },
                 "display_name": "逃脱结局",
                 "overlay_text": "恭喜你成功逃离了中间带。",
-                "allow_epilogue": true
+                "allow_epilogue": true,
+                "effects": {
+                    "set_dimensions": {
+                        "escape_success": true
+                    }
+                }
             },
             "emily_escaped": {
-                "trigger": "",
-                "priority": 3,
                 "description": "艾米莉找到出口结局：跟随艾米莉独立调查后确认出的出口，脱离中间带。",
-                "hardcoded_text": "你跟着艾米莉冲向她标出的那道纯黑地洞，下坠的瞬间，你最后一次听见这栋房子深处传来的沉闷回响，随后整个人被那片不透光的黑暗彻底吞没。",
+                "variants": {
+                    "default": {
+                        "hardcoded_text": "你跟着艾米莉冲向她标出的那道纯黑地洞，下坠的瞬间，你最后一次听见这栋房子深处传来的沉闷回响，随后整个人被那片不透光的黑暗彻底吞没。"
+                    }
+                },
                 "display_name": "逃脱结局",
                 "overlay_text": "恭喜你成功逃离了中间带。",
-                "allow_epilogue": true
+                "allow_epilogue": true,
+                "effects": {
+                    "set_dimensions": {
+                        "escape_success": true
+                    }
+                }
             },
             "getlost": {
-                "trigger": "",
-                "priority": 3,
                 "description": "迷失结局：通过任意方式进入房外的灰色平原，就会永远迷失在平原里。",
-                "hardcoded_text": "你推开厨房角落的后门，踏出了这栋房子。灰蒙蒙的平原在你眼前无限延伸，没有道路或地标，没有太阳或月亮。<paragraph=1500ms>你只是往外踏出了一步，再回头看时，那栋房子就变得始终在同一个距离上，不远不近，像是一个永远无法到达也无法离开的锚点。</paragraph><paragraph=1500ms>渐渐地，你分不清自己是在前进还是原地踏步。时间在这里失去了意义。</paragraph><map-corrupt>master_bedroom|░░░░</map-corrupt><map-corrupt>second_floor_hallway|█▓▒░█</map-corrupt><map-corrupt>guest_bedroom|╬═╪╩</map-corrupt><map-corrupt>study|▒▓█░</map-corrupt><map-corrupt>first_floor_hallway|╠║╣╚╗</map-corrupt><map-corrupt>living_room|░▒▓█</map-corrupt><map-corrupt>kitchen|╔═╦╗</map-corrupt><map-corrupt>outside|∷∷∷</map-corrupt><map-corrupt>basement|╫╪╬║</map-corrupt><map-corrupt>ritual_chamber|█████</map-corrupt><system-echo>欢迎光临。</system-echo>",
+                "variants": {
+                    "default": {
+                        "hardcoded_text": "你推开厨房角落的后门，踏出了这栋房子。灰蒙蒙的平原在你眼前无限延伸，没有道路或地标，没有太阳或月亮。<paragraph=1500ms>你只是往外踏出了一步，再回头看时，那栋房子就变得始终在同一个距离上，不远不近，像是一个永远无法到达也无法离开的锚点。</paragraph><paragraph=1500ms>渐渐地，你分不清自己是在前进还是原地踏步。时间在这里失去了意义。</paragraph><map-corrupt>master_bedroom|░░░░</map-corrupt><map-corrupt>second_floor_hallway|█▓▒░█</map-corrupt><map-corrupt>guest_bedroom|╬═╪╩</map-corrupt><map-corrupt>study|▒▓█░</map-corrupt><map-corrupt>first_floor_hallway|╠║╣╚╗</map-corrupt><map-corrupt>living_room|░▒▓█</map-corrupt><map-corrupt>kitchen|╔═╦╗</map-corrupt><map-corrupt>outside|∷∷∷</map-corrupt><map-corrupt>basement|╫╪╬║</map-corrupt><map-corrupt>ritual_chamber|█████</map-corrupt><system-echo>欢迎光临。</system-echo>"
+                    }
+                },
                 "display_name": "迷失结局",
                 "overlay_text": "你迷失在了无尽的灰色平原中。"
             }
@@ -1076,5 +1273,11 @@
             ],
             "description": "主卧与次卧共用一面墙，声音可穿透"
         }
-    ]
+    ],
+    "rules": {
+        "on_san_zero": {
+            "ending": "insane",
+            "variant": "san_zero"
+        }
+    }
 }
