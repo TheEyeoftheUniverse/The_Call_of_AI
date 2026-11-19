@@ -36,6 +36,16 @@ window.Editor.ScenePanel = (function () {
         });
     }
 
+    function _formatExit(raw) {
+        if (raw && typeof raw === "object") {
+            const meta = [];
+            if (raw.style) meta.push(raw.style);
+            if (raw.direction === "from") meta.push("目标→本节点");
+            return String(raw.to || "?") + (meta.length ? " (" + meta.join(", ") + ")" : "");
+        }
+        return String(raw == null ? "" : raw);
+    }
+
     function _render() {
         if (!_root) return;
         const s = State.getState();
@@ -129,13 +139,13 @@ window.Editor.ScenePanel = (function () {
             );
         }
 
-        // 出口 (按显示名, 跟模组里 exits 字段一致)
+        // 出口 (支持地点 key、显示名与富出口对象)
         if (Array.isArray(loc.exits) && loc.exits.length > 0) {
             sections.push(
                 '<div class="scene-block">' +
                     '<div class="scene-block-title">出口 (exits)</div>' +
                     '<ul class="scene-list">' +
-                        loc.exits.map(function (e) { return '<li>' + _esc(e) + '</li>'; }).join("") +
+                        loc.exits.map(function (e) { return '<li>' + _esc(_formatExit(e)) + '</li>'; }).join("") +
                     '</ul>' +
                 '</div>'
             );

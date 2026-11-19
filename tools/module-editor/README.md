@@ -1,10 +1,10 @@
 # 模组编辑器
 
-一个完全本地、不调 LLM 的模组可视化工具。当前入口策略是：
+一个完全本地、不调 LLM 的模组可视化工具。打开方式：
 
-- WebUI 首页按钮暂时关闭
-- 仍然可以直接访问 `/trpg/module-editor/`
-- 也可以直接打开 `tools/module-editor/index.html`
+- WebUI 首页工具栏的模组编辑器按钮
+- 直接访问 `/trpg/module-editor/`
+- 直接打开 `tools/module-editor/index.html`
 
 它现在主要用来：
 
@@ -21,14 +21,12 @@
 1. WebUI 服务器已启动时，直接访问 `/trpg/module-editor/`
 2. 直接双击 `index.html` 用 `file://` 打开
 
-Chrome / Edge / Firefox 都能用，单独打开时不需要后端。
-
-> 如果某些浏览器在 `file://` 下拒绝加载脚本，开 Chrome 时加 `--allow-file-access-from-files`，或者把 `tools/module-editor/` 目录起一个简单的 HTTP 服务器（如 `python -m http.server`）。
+Chrome / Edge / Firefox 都能用，单独打开时不需要后端。`file://` 下 Cytoscape 会从 `webui/static/lib/` 回退加载，因此需要保持仓库目录结构完整。图标的 MDI 字体走 CDN，离线环境下图标可能不显示，但编辑与导出不受影响。
 
 ## 用法
 
 1. **导入模组**：点顶栏“导入”，选择 `modules/*.json`，或直接把文件拖进页面
-2. **看地图**：所有 location 都会画出来，包含 hidden 和微场景；按 `map_group` 分组，未显式设置时会从 `floor` 自动派生
+2. **看地图**：所有 location 都会画出来，包含 hidden 和微场景；按 `map_group` 分组，未显式设置时会从 `floor` 自动派生；`exits` 支持地点 key、显示名和富出口对象
 3. **拖拽节点**：直接拖动房间节点，位置会写回 `map_position.col / row`；现在支持浮点，不吸附、不限楼层
 4. **走入房间**：点击节点，中间下方会显示该房间的硬文本和结构字段
 5. **改视觉字段**：右栏可以改 `icon`、`displayColor`、`displayAlpha`、`badges`，也能改每条 `exit` 的 `style` / `direction`
@@ -68,9 +66,8 @@ Chrome / Edge / Firefox 都能用，单独打开时不需要后端。
 
 ```text
 tools/module-editor/
-├── index.html              单页入口
+├── index.html              单页入口（含 Cytoscape 回退加载）
 ├── css/editor.css          样式
-├── lib/cytoscape.min.js    Cytoscape 本地副本
 └── js/
     ├── state.js            数据源 + pub-sub
     ├── module-io.js        导入导出

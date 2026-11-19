@@ -82,6 +82,12 @@
          lib → state → 各 panel → main 启动
          ======================================== -->
     <script src="lib/cytoscape.min.js"></script>
+    <script>
+        // WebUI 的 /trpg/module-editor/lib/ 路由指向 webui/static/lib；file:// 下回退到仓库内副本
+        if (!window.cytoscape) {
+            document.write('<script src="../../webui/static/lib/cytoscape.min.js"><\/script>');
+        }
+    </script>
     <script src="js/state.js"></script>
     <script src="js/module-io.js"></script>
     <script src="js/map-canvas.js"></script>

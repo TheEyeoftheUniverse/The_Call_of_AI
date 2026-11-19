@@ -238,7 +238,7 @@ window.Editor.MapCanvas = (function () {
         const locations = mod.locations;
         const microScenes = (mod.micro_scenes && typeof mod.micro_scenes === "object") ? mod.micro_scenes : {};
 
-        // 模组里 exits 填的是显示名, 需要建 displayName -> key 映射
+        // exits 可写地点 key 或显示名, 先建 displayName -> key 映射
         const nameToKey = {};
         for (const k in locations) {
             if (!Object.prototype.hasOwnProperty.call(locations, k)) continue;
@@ -295,20 +295,28 @@ window.Editor.MapCanvas = (function () {
             });
         }
 
-        // 边: 从每个 location 的 exits 反查
+        // 边: exits 支持地点 key、显示名和富出口对象
         const seen = new Set();
+        const resolveExit = function (raw) {
+            const to = (raw && typeof raw === "object") ? String(raw.to || "") : String(raw || "");
+            if (Object.prototype.hasOwnProperty.call(locations, to)) return to;
+            return nameToKey[to] || "";
+        };
         for (const key in locations) {
             if (!Object.prototype.hasOwnProperty.call(locations, key)) continue;
             const exits = Array.isArray(locations[key].exits) ? locations[key].exits : [];
-            for (const exitName of exits) {
-                const neighborKey = nameToKey[exitName];
-                if (!neighborKey || !locations[neighborKey]) continue;
-                const pair = [key, neighborKey].sort().join("::");
+            for (const raw of exits) {
+                const neighborKey = resolveExit(raw);
+                if (!neighborKey) continue;
+                const reversed = Boolean(raw && typeof raw === "object" && raw.direction === "from");
+                const source = reversed ? neighborKey : key;
+                const target = reversed ? key : neighborKey;
+                const pair = [source, target].sort().join("::");
                 if (seen.has(pair)) continue;
                 seen.add(pair);
                 elements.push({
                     group: "edges",
-                    data: { id: key + "->" + neighborKey, source: key, target: neighborKey }
+                    data: { id: source + "->" + target, source: source, target: target }
                 });
             }
         }

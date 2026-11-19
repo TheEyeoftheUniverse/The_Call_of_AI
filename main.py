@@ -23,7 +23,7 @@ import copy
 import time
 
 
-@register("the_call_of_ai", "TheEyeoftheUniverse", "The Call of AI", "2.1.0")
+@register("the_call_of_ai", "TheEyeoftheUniverse", "The Call of AI", "4.0.0")
 class TheCallOfAIPlugin(Star):
     OPENING_KIND = "opening"
     SUMMARY_PREFIX = "[摘要] "
