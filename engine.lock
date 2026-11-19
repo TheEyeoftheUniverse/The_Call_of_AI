@@ -29,10 +29,10 @@
     "game_state/save_store.py": "0510c8ab45c2ef94ca55eb5368dec38d104358adf63c36e8e78973ccd1d9e072",
     "game_state/session_manager.py": "9ecb24ae534669e9fe0d9669d534956f633cf56c59fcde1f47ba0163b4b44d74",
     "game_state/texts.py": "9d0ecb2f5169a578f4237571c04e8b595a8050ecdb98e455c16aa4a96ce779d0",
-    "main.py": "f6e7b81832c1c85b46d65119f8710346cd92c20437716baad2e30e9b9c72ee97",
+    "main.py": "285cb82e43e61f0b12d066807bfac5064754b61b25d3cc7536de20f11343fd14",
     "tools/check_engine.py": "d8e37614c02b83802f330c731b81562e255949e16deb5f9e4c1d00a1ea3b324c",
     "tools/smoke/harness.py": "c9ece0d15ba389f041de337f4c0fea6b301e1bf63c191217bd9b14036e892b77",
-    "tools/smoke/run_smoke.py": "1b99baa478080279ca891fde8f8641ea4e1526ff9a4401167b67b482975842ad",
+    "tools/smoke/run_smoke.py": "19ed54c098dff52c0bcc1858c3484975527e4ce618d19e8e8e5739d193446861",
     "tools/validate_modules.py": "040945ac23c3d41b99fd8324a38ef704b08866d432248195c15fcee98ddba88b",
     "webui/server.py": "cbbb239b36d8fedc902f4607961be1e009a964f6e64c33ea03afca1a1695dd36"
   },
