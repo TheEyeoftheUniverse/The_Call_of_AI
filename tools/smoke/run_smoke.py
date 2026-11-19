@@ -19,6 +19,18 @@ def scenario(name):
     return wrap
 
 
+class SkipScenario(Exception):
+    """场景前置条件不满足时跳过，与失败分开统计。"""
+
+
+def require_module(module_name):
+    path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "..", "modules", f"{module_name}.json"
+    )
+    if not os.path.isfile(path):
+        raise SkipScenario(f"模组 {module_name} 不在 modules/ 下（已隔离或未提供）")
+
+
 def chase(g, entity=BUTLER):
     return g.npc(entity).get("chase_state") or {}
 
@@ -769,19 +781,19 @@ def engine_strict_loading(r: Report):
 @scenario("引擎/错误字段类型的路径诊断")
 def malformed_field_types(r: Report):
     import copy
-    g = Game("tide_lighthouse")
+    g = Game(DOOR)
     loader = importlib.import_module("tcoai.game_state.module_loader")
     bad = copy.deepcopy(g.state["module_data"])
-    bad["rules"]["on_hp_zero"]["ending"] = ["drowned"]
-    bad["triggers"][0]["id"] = ["invalid"]
-    bad["triggers"].append({"id": "bad_action", "effects": {"pursuit": {"entity": "雾影", "action": ["activate"]}}})
-    bad["threat_entities"]["雾影"]["pursuit"]["dodge"]["difficulty"] = ["困难"]
-    bad["preset_tasks"] = {"bad_target": {"target_entity": ["雾影"]}}
+    bad["rules"]["on_san_zero"]["ending"] = ["insane"]
+    bad["triggers"] = [{"id": ["invalid"]}]
+    bad["triggers"].append({"id": "bad_action", "effects": {"pursuit": {"entity": "管家", "action": ["activate"]}}})
+    bad["threat_entities"]["管家"]["pursuit"]["dodge"]["difficulty"] = ["困难"]
+    bad["preset_tasks"] = {"bad_target": {"target_entity": ["管家"]}}
     paths = {issue.path for issue in loader.errors_of(loader.validate_module(bad, g.sm.engine))}
     for path in (
-        "rules.on_hp_zero.ending", "triggers[0].id",
+        "rules.on_san_zero.ending", "triggers[0].id",
         f"triggers[{len(bad['triggers']) - 1}].effects.pursuit.action",
-        "threat_entities.雾影.pursuit.dodge.difficulty", "preset_tasks.bad_target.target_entity",
+        "threat_entities.管家.pursuit.dodge.difficulty", "preset_tasks.bad_target.target_entity",
     ):
         r.check(path in paths, f"错误类型返回路径 {path}，不抛 TypeError")
 
@@ -789,7 +801,7 @@ def malformed_field_types(r: Report):
 @scenario("存档/损坏状态拒绝且不覆盖会话")
 def malformed_save_state(r: Report):
     import copy
-    g = Game("tide_lighthouse")
+    g = Game(DOOR)
     sm_module = importlib.import_module("tcoai.game_state.session_manager")
     original = g.state
     for path in ("player", "world_state", "influence_dimensions", "world_state.flags", "world_state.npcs", "world_state.ext"):
@@ -812,7 +824,7 @@ def web_restore_errors(r: Report):
     import asyncio
     import copy
     from unittest.mock import Mock, patch
-    g = Game("tide_lighthouse")
+    g = Game(DOOR)
     server = importlib.import_module("tcoai.webui.server")
 
     async def resume(saved):
@@ -830,18 +842,19 @@ def web_restore_errors(r: Report):
         if mode == "state":
             saved["world_state"] = []
         else:
-            saved["module_data"]["requires_extensions"]["ghost"] = ">=1.0"
+            saved["module_data"].setdefault("requires_extensions", {})["ghost"] = ">=1.0"
         status, payload = asyncio.run(resume(saved))
         r.eq(status, 409, f"{mode} 读档错误返回409")
         r.check(expected in payload.get("error", ""), f"{mode} 读档错误返回JSON路径原因")
         r.check(not g.sm.has_session("restored-web"), f"{mode} 读档失败不留下坏会话")
     status, payload = asyncio.run(resume(g.sm.export_session(g.sid)))
     r.eq(status, 200, "有效存档仍可从WebUI恢复")
-    r.eq(payload["game_state"]["player"]["hp"], 11, "WebUI恢复保持玩家HP")
+    r.eq(payload["game_state"]["player"]["hp"], 12, "WebUI恢复保持玩家HP")
 
 
 @scenario("潮汐灯塔/扩展与初始状态")
 def tide_initial_and_effects(r: Report):
+    require_module("tide_lighthouse")
     g = Game("tide_lighthouse")
     r.eq((g.location, g.player["san"], g.player["hp"]), ("dock", 50, 11), "灯塔起点与数值独立于默认模组")
     r.eq(g.player["inventory"], [], "没有默认物品")
@@ -867,6 +880,7 @@ def tide_initial_and_effects(r: Report):
 
 @scenario("潮汐灯塔/获救与归零结局")
 def tide_endings(r: Report):
+    require_module("tide_lighthouse")
     g = Game("tide_lighthouse")
     g.grant(items=["灯油"], clues=["求救频率"], flags={"lens_aligned": True})
     g.teleport("beacon")
@@ -885,6 +899,7 @@ def tide_endings(r: Report):
 
 @scenario("潮汐灯塔/完整获救路线与AI扩展上下文")
 def tide_full_route(r: Report):
+    require_module("tide_lighthouse")
     g = Game("tide_lighthouse")
     g.move("store")
     g.act("阅读值班簿", verb="use", target_kind="object", target_key="值班簿")
@@ -926,6 +941,7 @@ def door_influence_sources(r: Report):
 def main(argv):
     filters = argv[1:]
     report = Report()
+    skipped = []
     for name, fn in SCENARIOS:
         if filters and not any(f in name for f in filters):
             continue
@@ -933,11 +949,16 @@ def main(argv):
         report.scenario = name
         try:
             fn(report)
+        except SkipScenario as exc:
+            skipped.append(f"{name} :: {exc}")
+            print(f"  [SKIP] {exc}")
         except Exception as exc:  # noqa: BLE001
             import traceback
             traceback.print_exc()
             report.failed.append(f"{name} :: 异常 {type(exc).__name__}: {exc}")
-    print(f"\n通过 {report.passed}，已知缺陷 {len(report.xfailed)}，失败 {len(report.failed)}")
+    print(f"\n通过 {report.passed}，已知缺陷 {len(report.xfailed)}，跳过 {len(skipped)}，失败 {len(report.failed)}")
+    for item in skipped:
+        print(f"  SKIP {item}")
     for item in report.failed:
         print(f"  FAIL {item}")
     return 1 if report.failed else 0
