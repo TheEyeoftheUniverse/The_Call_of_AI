@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from astrbot.api import logger
 
 from .provider_resolver import resolve_provider_by_id
 from .usage_metrics import extract_provider_meta, extract_usage_metrics
+
+logger = logging.getLogger("the_call_of_ai")
 
 
 class CustomOpenAIProvider:

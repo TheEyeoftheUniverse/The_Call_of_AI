@@ -1,5 +1,4 @@
-from astrbot.api import logger
-from astrbot.api.star import Context
+import logging
 from ..game_state.character_card import build_identity_block
 from ..game_state import coc_rules
 from ..game_state.registry import get_default_engine
@@ -30,6 +29,8 @@ import os
 from collections import deque
 from typing import Any, Dict
 
+logger = logging.getLogger("the_call_of_ai")
+
 
 class RuleAI:
     """Rule layer: action parsing, feasibility, checks, and hard outcomes."""
@@ -39,7 +40,7 @@ class RuleAI:
 
     def __init__(
         self,
-        context: Context,
+        context: Any,
         provider_name: str = None,
         config: dict = None,
         fallback_provider_names: list[str] | None = None,

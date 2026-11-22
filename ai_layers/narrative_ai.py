@@ -1,5 +1,4 @@
-from astrbot.api import logger
-from astrbot.api.star import Context
+import logging
 from ..game_state.character_card import (
     build_background_directive_block,
     build_identity_block,
@@ -18,6 +17,9 @@ from .provider_failover import (
 import json
 import os
 import re
+from typing import Any
+
+logger = logging.getLogger("the_call_of_ai")
 
 
 class NarrativeAI:
@@ -27,7 +29,7 @@ class NarrativeAI:
 
     def __init__(
         self,
-        context: Context,
+        context: Any,
         provider_name: str = None,
         config: dict = None,
         fallback_provider_names: list[str] | None = None,

@@ -1,10 +1,11 @@
 import json
+import logging
 import os
 import re
 import time
 from typing import Any, Dict, Optional
 
-from astrbot.api import logger
+logger = logging.getLogger("the_call_of_ai")
 
 
 class JsonSaveStore:

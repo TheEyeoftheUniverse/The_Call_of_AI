@@ -913,7 +913,7 @@ def tide_full_route(r: Report):
     compact = g.plugin.narrative_ai._build_compact_retry_prompt("观察", {}, {}, g.last["rhythm_result"], [])
     r.check('"extensions"' in compact and '"tide"' in compact, "文案重试提示保留扩展上下文")
     story_module = __import__("importlib").import_module("tcoai.ai_layers.story_ai")
-    story = story_module.StoryAI(g.plugin.context, config={}, rhythm_ai=g.plugin.rhythm_ai, narrative_ai=g.plugin.narrative_ai)
+    story = story_module.StoryAI(g.plugin.provider_registry, config={}, rhythm_ai=g.plugin.rhythm_ai, narrative_ai=g.plugin.narrative_ai)
     prompt = story._build_prompt("观察", {}, {}, g.state, g.state["module_data"], [])
     r.check('"extensions"' in prompt and '"tide"' in prompt, "合并剧情层保留扩展上下文")
     g.move("beacon", dice=(5,))

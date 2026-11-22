@@ -1,9 +1,8 @@
-"""冒烟测试基座：不依赖 AstrBot 与真实 LLM，驱动插件完整回合管线。"""
+"""冒烟测试基座：不依赖宿主与真实 LLM，驱动插件完整回合管线。"""
 import asyncio
 import copy
 import importlib
 import json
-import logging
 import os
 import random
 import sys
@@ -14,59 +13,7 @@ PACKAGE_NAME = "tcoai"
 DEFAULT_DICE = 50
 
 
-def _install_fake_astrbot():
-    if "astrbot.api" in sys.modules:
-        return
-    logger = logging.getLogger("smoke")
-    logger.addHandler(logging.NullHandler())
-    logger.propagate = False
-
-    astrbot = types.ModuleType("astrbot")
-    api = types.ModuleType("astrbot.api")
-    api.logger = logger
-    star = types.ModuleType("astrbot.api.star")
-    event = types.ModuleType("astrbot.api.event")
-
-    class Context:
-        pass
-
-    class Star:
-        def __init__(self, context):
-            self.context = context
-
-    def register(*_args, **_kwargs):
-        return lambda cls: cls
-
-    class _Filter:
-        class EventMessageType:
-            ALL = "all"
-
-        @staticmethod
-        def command(*_args, **_kwargs):
-            return lambda fn: fn
-
-        @staticmethod
-        def event_message_type(*_args, **_kwargs):
-            return lambda fn: fn
-
-    star.Context = Context
-    star.Star = Star
-    star.register = register
-    event.filter = _Filter
-    event.AstrMessageEvent = object
-    api.star = star
-    api.event = event
-    astrbot.api = api
-    sys.modules.update({
-        "astrbot": astrbot,
-        "astrbot.api": api,
-        "astrbot.api.star": star,
-        "astrbot.api.event": event,
-    })
-
-
 def load_package():
-    _install_fake_astrbot()
     if PACKAGE_NAME not in sys.modules:
         pkg = types.ModuleType(PACKAGE_NAME)
         pkg.__path__ = [REPO_ROOT]
@@ -132,11 +79,22 @@ DEFAULT_RESPONSES = {
 
 
 class FakeContext:
+    """兼容旧用法：把注入的 FakeProvider 登记到引擎自己的 ProviderRegistry。"""
+
     def __init__(self, game):
-        self._providers = {layer: FakeProvider(layer, game) for layer in ("rule", "rhythm", "narrative")}
+        registry_module = importlib.import_module(f"{PACKAGE_NAME}.ai_layers.provider_registry")
+        self.registry = registry_module.ProviderRegistry()
+        for layer in ("rule", "rhythm", "narrative"):
+            self.registry.register(layer, FakeProvider(layer, game))
+
+    def get_provider(self, provider_id):
+        return self.registry.get_provider(provider_id)
 
     def get_provider_by_id(self, provider_id):
-        return self._providers.get(provider_id)
+        return self.registry.get_provider_by_id(provider_id)
+
+    def get_all_providers(self):
+        return self.registry.get_all_providers()
 
 
 class Game:
@@ -166,7 +124,8 @@ class Game:
             "rhythm_ai_provider": "rhythm",
             "narrative_ai_provider": "narrative",
         }
-        plugin = main.TheCallOfAIPlugin(FakeContext(self), config=config)
+        fake_context = FakeContext(self)
+        plugin = main.TheCallOfAIPlugin(config=config, provider_registry=fake_context.registry)
         asyncio.run(plugin.initialize())
         return plugin
 

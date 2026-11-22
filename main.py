@@ -1,6 +1,5 @@
-from astrbot.api.event import filter, AstrMessageEvent
-from astrbot.api.star import Context, Star, register
-from astrbot.api import logger
+import logging
+
 from .game_state.location_context import (
     extract_quoted_dialogue_segments,
     get_cross_wall_npcs,
@@ -10,7 +9,9 @@ from .game_state.session_manager import SessionManager
 from .game_state.registry import build_engine
 from .game_state.effects import apply_world_changes, iter_effects
 from .game_state.texts import get_text
+from .game_state.conversation_store import ConversationStore
 from .game_state import coc_rules
+from .ai_layers.provider_registry import ProviderRegistry
 from .ai_layers.rule_ai import RuleAI
 from .ai_layers.rhythm_ai import RhythmAI
 from .ai_layers.narrative_ai import NarrativeAI
@@ -22,9 +23,10 @@ import asyncio
 import copy
 import time
 
+logger = logging.getLogger("the_call_of_ai")
 
-@register("the_call_of_ai", "TheEyeoftheUniverse", "The Call of AI", "4.0.0")
-class TheCallOfAIPlugin(Star):
+
+class TheCallOfAIPlugin:
     OPENING_KIND = "opening"
     SUMMARY_PREFIX = "[摘要] "
     NARRATIVE_FULL_TURNS = 10
@@ -42,9 +44,10 @@ class TheCallOfAIPlugin(Star):
         ("story", "剧情AI · 节奏+叙述", True),
     ]
 
-    def __init__(self, context: Context, config=None):
-        super().__init__(context)
+    def __init__(self, config=None, provider_registry=None):
         self.plugin_config = config or {}
+        self.provider_registry = provider_registry
+        self.conversation_store = ConversationStore()
         self.session_manager = None
         self.rule_ai = None
         self.rhythm_ai = None
@@ -91,25 +94,32 @@ class TheCallOfAIPlugin(Star):
         for err in self.engine.extension_errors:
             logger.error(f"[The Call of AI] 扩展 {err['extension']} 加载失败: {err['error']}")
 
+        # 初始化 provider 注册表（未注入时从配置构造）
+        if self.provider_registry is None:
+            providers_config = config.get("providers") if isinstance(config, dict) else None
+            self.provider_registry = ProviderRegistry(
+                providers_config if isinstance(providers_config, dict) else None
+            )
+
         # 初始化会话管理器（传入模组名称）
         self.session_manager = SessionManager(module_name, engine=self.engine)
 
         # 初始化三层AI（传入提供商名称和配置）
         self.rule_ai = RuleAI(
-            self.context,
+            self.provider_registry,
             rule_ai_provider,
             config,
             fallback_provider_names=rule_ai_provider_fallbacks,
             engine=self.engine,
         )
         self.rhythm_ai = RhythmAI(
-            self.context,
+            self.provider_registry,
             rhythm_ai_provider,
             config,
             fallback_provider_names=rhythm_ai_provider_fallbacks,
         )
         self.narrative_ai = NarrativeAI(
-            self.context,
+            self.provider_registry,
             narrative_ai_provider,
             config,
             fallback_provider_names=narrative_ai_provider_fallbacks,
@@ -119,7 +129,7 @@ class TheCallOfAIPlugin(Star):
 
         # 初始化合并模式AI（始终初始化，因为模式可运行时切换）
         self.story_ai = StoryAI(
-            self.context,
+            self.provider_registry,
             narrative_ai_provider,
             config,
             rhythm_ai=self.rhythm_ai,
@@ -213,125 +223,6 @@ class TheCallOfAIPlugin(Star):
             idx += 2
 
         return turns
-
-    @filter.command("trpg")
-    async def start_game(self, event: AstrMessageEvent):
-        """列出模组或开始游戏"""
-        session_id = event.session_id
-        args = event.message_str.strip().split()
-
-        # /trpg [序号] 选择并开始模组
-        if len(args) >= 2 and args[1].isdigit():
-            index = int(args[1]) - 1
-            modules = self.session_manager.list_modules()
-
-            if index < 0 or index >= len(modules):
-                yield event.plain_result(f"序号无效，请输入 1~{len(modules)} 之间的数字。")
-                return
-
-            if self.session_manager.has_session(session_id):
-                yield event.plain_result("游戏已在进行中！发送 /trpg_reset 可以重新开始。")
-                return
-
-            selected = modules[index]
-
-            # 创建会话并加载模组
-            self.session_manager.create_session(session_id, selected["filename"])
-
-            # 新建独立对话，避免污染之前的上下文
-            conv_mgr = self.context.conversation_manager
-            conv_id = await conv_mgr.new_conversation(session_id)
-            await conv_mgr.switch_conversation(session_id, conv_id)
-            logger.info(f"[The Call of AI] 为会话 {session_id} 新建对话 {conv_id}")
-
-            # 将开场白作为第一组固定对话写入history
-            opening = selected["opening"]
-            opening_user_message, opening_assistant_message = self._build_opening_history_pair(
-                opening, self.session_manager.get_module_data(session_id)
-            )
-            await conv_mgr.add_message_pair(
-                cid=conv_id,
-                user_message=opening_user_message,
-                assistant_message=opening_assistant_message
-            )
-
-            yield event.plain_result(f"🎲 {selected['name']}\n\n{opening}\n\n请输入你的行动...")
-            return
-
-        # /trpg 列出所有可用模组
-        if self.session_manager.has_session(session_id):
-            yield event.plain_result("游戏已在进行中！发送 /trpg_reset 可以重新开始。")
-            return
-
-        modules = self.session_manager.list_modules()
-        if not modules:
-            yield event.plain_result("未找到任何模组文件。")
-            return
-
-        lines = ["🎲 The Call of AI", "", "请选择模组："]
-        for i, m in enumerate(modules, 1):
-            type_tag = f"（{m['module_type']}）" if m['module_type'] else ""
-            lines.append(f"{i}. {m['name']} - {m['description']}{type_tag}")
-        lines.append("")
-        lines.append("使用 /trpg [序号] 开始游戏")
-
-        yield event.plain_result("\n".join(lines))
-
-    @filter.command("trpg_reset")
-    async def reset_game(self, event: AstrMessageEvent):
-        """重置游戏"""
-        session_id = event.session_id
-        self.session_manager.delete_session(session_id)
-        yield event.plain_result("游戏已重置！发送 /trpg 开始新游戏。")
-
-    @filter.command("trpg_status")
-    async def show_status(self, event: AstrMessageEvent):
-        """显示当前游戏状态"""
-        session_id = event.session_id
-
-        if not self.session_manager.has_session(session_id):
-            yield event.plain_result("当前没有进行中的游戏。发送 /trpg 开始游戏。")
-            return
-
-        state = self.session_manager.get_session(session_id)
-        status_text = self._format_status(state)
-        yield event.plain_result(status_text)
-
-    @filter.event_message_type(filter.EventMessageType.ALL, priority=100)
-    async def on_message(self, event: AstrMessageEvent):
-        """处理玩家输入"""
-        session_id = event.session_id
-
-        logger.info(f"[The Call of AI] on_message被调用: {event.message_str}")
-
-        # 检查是否有游戏进行中
-        if not self.session_manager.has_session(session_id):
-            logger.info(f"[The Call of AI] 会话{session_id}不存在，跳过")
-            return
-
-        # 检查是否是命令（命令由其他handler处理）
-        if event.message_str.startswith("/"):
-            logger.info(f"[The Call of AI] 是命令消息，跳过")
-            return
-
-        player_input = event.message_str
-        logger.info(f"[The Call of AI] 开始处理玩家输入: {player_input}")
-
-        try:
-            # 显示处理中提示
-            yield event.plain_result("🎲 AI正在处理你的行动...")
-
-            # 执行三层AI处理流程
-            result = await self._process_player_action(session_id, player_input)
-
-            # 返回结果
-            yield event.plain_result(result)
-
-        except Exception as e:
-            logger.error(f"[The Call of AI] 处理玩家行动时出错: {e}")
-            import traceback
-            logger.error(traceback.format_exc())
-            yield event.plain_result(f"❌ 处理出错: {str(e)}")
 
     async def _precheck_action(self, session_id: str, player_input: str, history: list,
                                move_to: str, state: dict, module_data: dict) -> tuple:
@@ -1105,10 +996,10 @@ class TheCallOfAIPlugin(Star):
             raise
 
     async def _process_player_action(self, session_id: str, player_input: str):
-        """AstrBot 消息管道的三层AI处理流程（包装器）"""
+        """文本消息管道的三层AI处理流程（包装器）"""
 
         # 获取或创建对话ID
-        conv_mgr = self.context.conversation_manager
+        conv_mgr = self.conversation_store
         conv_id = await conv_mgr.get_curr_conversation_id(session_id)
         if not conv_id:
             conv_id = await conv_mgr.new_conversation(session_id)

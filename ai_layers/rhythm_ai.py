@@ -1,5 +1,4 @@
-from astrbot.api import logger
-from astrbot.api.star import Context
+import logging
 from ..game_state.character_card import BACKGROUND_FIELDS, build_identity_block
 from ..game_state.placeholder_resolver import resolve_in
 from ..game_state.pursuit import get_configs
@@ -30,6 +29,9 @@ import json
 import os
 import re
 import copy
+from typing import Any
+
+logger = logging.getLogger("the_call_of_ai")
 
 
 class RhythmAI:
@@ -37,7 +39,7 @@ class RhythmAI:
 
     def __init__(
         self,
-        context: Context,
+        context: Any,
         provider_name: str = None,
         config: dict = None,
         fallback_provider_names: list[str] | None = None,

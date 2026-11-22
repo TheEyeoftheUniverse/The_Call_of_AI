@@ -7,13 +7,11 @@ and normalization methods.
 
 from __future__ import annotations
 
+import logging
 import json
 import os
 import re
 from typing import Any
-
-from astrbot.api import logger
-from astrbot.api.star import Context
 
 from ..game_state.character_card import build_identity_block
 from .provider_failover import (
@@ -24,13 +22,15 @@ from .provider_failover import (
 from .rhythm_ai import RhythmAI
 from .narrative_ai import NarrativeAI
 
+logger = logging.getLogger("the_call_of_ai")
+
 
 class StoryAI:
     """Merged pacing + narrative layer for dual-mode pipeline."""
 
     def __init__(
         self,
-        context: Context,
+        context: Any,
         provider_name: str = None,
         config: dict = None,
         fallback_provider_names: list[str] | None = None,

@@ -1,3 +1,4 @@
+import logging
 import asyncio
 import time
 import uuid
@@ -10,7 +11,6 @@ from datetime import datetime, timezone
 from collections import deque
 from quart import Quart, render_template, request, jsonify, make_response, send_from_directory
 
-from astrbot.api import logger
 from ..game_state.save_store import JsonSaveStore
 from ..game_state.session_manager import SAVE_SCHEMA_VERSION, IncompatibleSaveError
 from ..game_state.module_loader import ModuleValidationError
@@ -23,6 +23,8 @@ from ..game_state.placeholder_resolver import (
     reroll_pending_check,
 )
 from ..theatrical_parser import parse_theatrical_tags
+
+logger = logging.getLogger("the_call_of_ai")
 
 
 def _extract_location_name_from_state(game_state: dict) -> str:
@@ -719,7 +721,7 @@ def create_trpg_app(plugin):
                 # 尝试在 AstrBot 中创建新对话并写入开场白；失败时降级为仅Web会话
                 conv_id = None
                 try:
-                    conv_mgr = plugin.context.conversation_manager
+                    conv_mgr = plugin.conversation_store
                     conv_id = await conv_mgr.new_conversation(session_id)
                     await conv_mgr.switch_conversation(session_id, conv_id)
                     await conv_mgr.add_message_pair(
@@ -836,7 +838,7 @@ def create_trpg_app(plugin):
                     display_input = player_input or (f"[移动到{move_to}]" if move_to else "")
                     if conv_id:
                         try:
-                            conv_mgr = plugin.context.conversation_manager
+                            conv_mgr = plugin.conversation_store
                             await conv_mgr.add_message_pair(
                                 cid=conv_id,
                                 user_message=plugin._build_history_message("user", display_input),
@@ -1141,7 +1143,7 @@ def create_trpg_app(plugin):
                     display_input = player_input or (f"[移动到{move_to}]" if move_to else "")
                     if conv_id:
                         try:
-                            conv_mgr = plugin.context.conversation_manager
+                            conv_mgr = plugin.conversation_store
                             await conv_mgr.add_message_pair(
                                 cid=conv_id,
                                 user_message=plugin._build_history_message("user", display_input),
