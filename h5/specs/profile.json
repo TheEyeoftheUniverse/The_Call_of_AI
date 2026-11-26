@@ -1,0 +1,1279 @@
+{
+  "canvas": {
+    "width": 1152,
+    "height": 2048,
+    "aspectRatio": "9:16"
+  },
+  "baseLayers": {
+    "portraitBehindFrame": {
+      "x": 230,
+      "y": 265,
+      "w": 335,
+      "h": 340,
+      "leftPct": 19.965,
+      "topPct": 12.939,
+      "widthPct": 29.08,
+      "heightPct": 16.602,
+      "zIndex": 0,
+      "note": "角色立绘/头像放在底框镂空下方，被相框破损边缘自然遮罩"
+    },
+    "mainBaseFrame": {
+      "x": 0,
+      "y": 0,
+      "w": 1152,
+      "h": 2048,
+      "leftPct": 0.0,
+      "topPct": 0.0,
+      "widthPct": 100.0,
+      "heightPct": 100.0,
+      "asset": "assets/frames/user_base_yellow.png",
+      "zIndex": 1
+    }
+  },
+  "persistentHeaderAndProfile": {
+    "decor": [
+      {
+        "x": 838,
+        "y": 255,
+        "w": 242,
+        "h": 240,
+        "leftPct": 72.743,
+        "topPct": 12.451,
+        "widthPct": 21.007,
+        "heightPct": 11.719,
+        "asset": "assets/decor/decor_magic_circle.png",
+        "opacity": 0.72,
+        "zIndex": 2
+      },
+      {
+        "x": 842,
+        "y": 445,
+        "w": 236,
+        "h": 150,
+        "leftPct": 73.09,
+        "topPct": 21.729,
+        "widthPct": 20.486,
+        "heightPct": 7.324,
+        "asset": "assets/decor/decor_church.png",
+        "opacity": 0.7,
+        "zIndex": 2
+      }
+    ],
+    "elements": [
+      {
+        "x": 516,
+        "y": 85,
+        "w": 133,
+        "h": 58,
+        "leftPct": 44.792,
+        "topPct": 4.15,
+        "widthPct": 11.545,
+        "heightPct": 2.832,
+        "asset": "assets/icons/icon_header_eye.png",
+        "id": "header_eye",
+        "zIndex": 3
+      },
+      {
+        "x": 988,
+        "y": 148,
+        "w": 114,
+        "h": 110,
+        "leftPct": 85.764,
+        "topPct": 7.227,
+        "widthPct": 9.896,
+        "heightPct": 5.371,
+        "asset": "assets/frames/btn_close_blank.png",
+        "id": "close_btn_bg",
+        "zIndex": 3
+      },
+      {
+        "x": 1024,
+        "y": 184,
+        "w": 41,
+        "h": 40,
+        "leftPct": 88.889,
+        "topPct": 8.984,
+        "widthPct": 3.559,
+        "heightPct": 1.953,
+        "asset": "assets/icons/icon_close_x.png",
+        "id": "close_btn_icon",
+        "zIndex": 4
+      },
+      {
+        "x": 706,
+        "y": 313,
+        "w": 40,
+        "h": 46,
+        "leftPct": 61.285,
+        "topPct": 15.283,
+        "widthPct": 3.472,
+        "heightPct": 2.246,
+        "asset": "assets/icons/icon_quill.png",
+        "id": "profile_quill",
+        "zIndex": 3
+      },
+      {
+        "x": 580,
+        "y": 385,
+        "w": 108,
+        "h": 40,
+        "leftPct": 50.347,
+        "topPct": 18.799,
+        "widthPct": 9.375,
+        "heightPct": 1.953,
+        "asset": "assets/frames/tag_label.png",
+        "id": "tag_job",
+        "zIndex": 3
+      },
+      {
+        "x": 580,
+        "y": 436,
+        "w": 108,
+        "h": 40,
+        "leftPct": 50.347,
+        "topPct": 21.289,
+        "widthPct": 9.375,
+        "heightPct": 1.953,
+        "asset": "assets/frames/tag_label.png",
+        "id": "tag_faction",
+        "zIndex": 3
+      },
+      {
+        "x": 580,
+        "y": 487,
+        "w": 108,
+        "h": 40,
+        "leftPct": 50.347,
+        "topPct": 23.779,
+        "widthPct": 9.375,
+        "heightPct": 1.953,
+        "asset": "assets/frames/tag_label.png",
+        "id": "tag_status",
+        "zIndex": 3
+      },
+      {
+        "x": 772,
+        "y": 488,
+        "w": 65,
+        "h": 36,
+        "leftPct": 67.014,
+        "topPct": 23.828,
+        "widthPct": 5.642,
+        "heightPct": 1.758,
+        "asset": "assets/icons/icon_pulse.png",
+        "id": "status_pulse",
+        "zIndex": 3
+      }
+    ],
+    "textSlots": {
+      "modalTitle": {
+        "x": 385,
+        "y": 128,
+        "w": 390,
+        "h": 82,
+        "leftPct": 33.42,
+        "topPct": 6.25,
+        "widthPct": 33.854,
+        "heightPct": 4.004,
+        "defaultText": "个人信息",
+        "align": "center"
+      },
+      "characterName": {
+        "x": 580,
+        "y": 305,
+        "w": 125,
+        "h": 60,
+        "leftPct": 50.347,
+        "topPct": 14.893,
+        "widthPct": 10.851,
+        "heightPct": 2.93,
+        "defaultText": "陈旧",
+        "align": "left"
+      },
+      "jobTagText": {
+        "x": 585,
+        "y": 388,
+        "w": 90,
+        "h": 34,
+        "leftPct": 50.781,
+        "topPct": 18.945,
+        "widthPct": 7.812,
+        "heightPct": 1.66,
+        "defaultText": "职业",
+        "align": "center"
+      },
+      "jobValueText": {
+        "x": 702,
+        "y": 388,
+        "w": 158,
+        "h": 34,
+        "leftPct": 60.938,
+        "topPct": 18.945,
+        "widthPct": 13.715,
+        "heightPct": 1.66,
+        "defaultText": "记者",
+        "align": "left"
+      },
+      "factionTagText": {
+        "x": 585,
+        "y": 439,
+        "w": 90,
+        "h": 34,
+        "leftPct": 50.781,
+        "topPct": 21.436,
+        "widthPct": 7.812,
+        "heightPct": 1.66,
+        "defaultText": "阵营",
+        "align": "center"
+      },
+      "factionValueText": {
+        "x": 702,
+        "y": 439,
+        "w": 158,
+        "h": 34,
+        "leftPct": 60.938,
+        "topPct": 21.436,
+        "widthPct": 13.715,
+        "heightPct": 1.66,
+        "defaultText": "调查者",
+        "align": "left"
+      },
+      "statusTagText": {
+        "x": 585,
+        "y": 490,
+        "w": 90,
+        "h": 34,
+        "leftPct": 50.781,
+        "topPct": 23.926,
+        "widthPct": 7.812,
+        "heightPct": 1.66,
+        "defaultText": "状态",
+        "align": "center"
+      },
+      "statusValueText": {
+        "x": 702,
+        "y": 490,
+        "w": 68,
+        "h": 34,
+        "leftPct": 60.938,
+        "topPct": 23.926,
+        "widthPct": 5.903,
+        "heightPct": 1.66,
+        "defaultText": "正常",
+        "align": "left"
+      },
+      "introBio": {
+        "x": 262,
+        "y": 608,
+        "w": 758,
+        "h": 84,
+        "leftPct": 22.743,
+        "topPct": 29.688,
+        "widthPct": 65.799,
+        "heightPct": 4.102,
+        "defaultText": "一名独立记者，习惯用笔记记录世界的异样。最近，他正追查一桩被遗忘的失踪案……",
+        "align": "left"
+      }
+    }
+  },
+  "navigationTabs": [
+    {
+      "id": "overview",
+      "label": "总览",
+      "hitArea": {
+        "x": 52,
+        "y": 302,
+        "w": 152,
+        "h": 152,
+        "leftPct": 4.514,
+        "topPct": 14.746,
+        "widthPct": 13.194,
+        "heightPct": 7.422
+      },
+      "paperBounds": {
+        "x": 58,
+        "y": 308,
+        "w": 143,
+        "h": 140,
+        "leftPct": 5.035,
+        "topPct": 15.039,
+        "widthPct": 12.413,
+        "heightPct": 6.836
+      },
+      "icon": {
+        "x": 93,
+        "y": 332,
+        "w": 72,
+        "h": 40,
+        "leftPct": 8.073,
+        "topPct": 16.211,
+        "widthPct": 6.25,
+        "heightPct": 1.953,
+        "asset": "assets/icons/icon_tab_eye.png",
+        "zIndex": 4
+      },
+      "labelTextArea": {
+        "x": 64,
+        "y": 390,
+        "w": 131,
+        "h": 50,
+        "leftPct": 5.556,
+        "topPct": 19.043,
+        "widthPct": 11.372,
+        "heightPct": 2.441,
+        "defaultText": "总览",
+        "align": "center"
+      },
+      "activeGlowOverlay": {
+        "x": 42,
+        "y": 294,
+        "w": 178,
+        "h": 166,
+        "leftPct": 3.646,
+        "topPct": 14.355,
+        "widthPct": 15.451,
+        "heightPct": 8.105,
+        "asset": "assets/tabs/tab_glow_mask_rgba.png",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+      }
+    },
+    {
+      "id": "skills",
+      "label": "技能",
+      "hitArea": {
+        "x": 52,
+        "y": 480,
+        "w": 152,
+        "h": 152,
+        "leftPct": 4.514,
+        "topPct": 23.438,
+        "widthPct": 13.194,
+        "heightPct": 7.422
+      },
+      "paperBounds": {
+        "x": 58,
+        "y": 486,
+        "w": 143,
+        "h": 140,
+        "leftPct": 5.035,
+        "topPct": 23.73,
+        "widthPct": 12.413,
+        "heightPct": 6.836
+      },
+      "icon": {
+        "x": 98,
+        "y": 502,
+        "w": 62,
+        "h": 56,
+        "leftPct": 8.507,
+        "topPct": 24.512,
+        "widthPct": 5.382,
+        "heightPct": 2.734,
+        "asset": "assets/icons/icon_tab_arm.png",
+        "zIndex": 4
+      },
+      "labelTextArea": {
+        "x": 64,
+        "y": 568,
+        "w": 131,
+        "h": 50,
+        "leftPct": 5.556,
+        "topPct": 27.734,
+        "widthPct": 11.372,
+        "heightPct": 2.441,
+        "defaultText": "技能",
+        "align": "center"
+      },
+      "activeGlowOverlay": {
+        "x": 42,
+        "y": 472,
+        "w": 178,
+        "h": 166,
+        "leftPct": 3.646,
+        "topPct": 23.047,
+        "widthPct": 15.451,
+        "heightPct": 8.105,
+        "asset": "assets/tabs/tab_glow_mask_rgba.png",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+      }
+    },
+    {
+      "id": "inventory",
+      "label": "持有物",
+      "hitArea": {
+        "x": 52,
+        "y": 656,
+        "w": 152,
+        "h": 152,
+        "leftPct": 4.514,
+        "topPct": 32.031,
+        "widthPct": 13.194,
+        "heightPct": 7.422
+      },
+      "paperBounds": {
+        "x": 58,
+        "y": 662,
+        "w": 143,
+        "h": 140,
+        "leftPct": 5.035,
+        "topPct": 32.324,
+        "widthPct": 12.413,
+        "heightPct": 6.836
+      },
+      "icon": {
+        "x": 96,
+        "y": 677,
+        "w": 65,
+        "h": 58,
+        "leftPct": 8.333,
+        "topPct": 33.057,
+        "widthPct": 5.642,
+        "heightPct": 2.832,
+        "asset": "assets/icons/icon_tab_bag.png",
+        "zIndex": 4
+      },
+      "labelTextArea": {
+        "x": 64,
+        "y": 744,
+        "w": 131,
+        "h": 50,
+        "leftPct": 5.556,
+        "topPct": 36.328,
+        "widthPct": 11.372,
+        "heightPct": 2.441,
+        "defaultText": "持有物",
+        "align": "center"
+      },
+      "activeGlowOverlay": {
+        "x": 42,
+        "y": 648,
+        "w": 178,
+        "h": 166,
+        "leftPct": 3.646,
+        "topPct": 31.641,
+        "widthPct": 15.451,
+        "heightPct": 8.105,
+        "asset": "assets/tabs/tab_glow_mask_rgba.png",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+      }
+    },
+    {
+      "id": "clues",
+      "label": "线索",
+      "hitArea": {
+        "x": 52,
+        "y": 834,
+        "w": 152,
+        "h": 152,
+        "leftPct": 4.514,
+        "topPct": 40.723,
+        "widthPct": 13.194,
+        "heightPct": 7.422
+      },
+      "paperBounds": {
+        "x": 58,
+        "y": 840,
+        "w": 143,
+        "h": 140,
+        "leftPct": 5.035,
+        "topPct": 41.016,
+        "widthPct": 12.413,
+        "heightPct": 6.836
+      },
+      "icon": {
+        "x": 92,
+        "y": 850,
+        "w": 73,
+        "h": 67,
+        "leftPct": 7.986,
+        "topPct": 41.504,
+        "widthPct": 6.337,
+        "heightPct": 3.271,
+        "asset": "assets/icons/icon_tab_clue.png",
+        "zIndex": 4
+      },
+      "labelTextArea": {
+        "x": 64,
+        "y": 922,
+        "w": 131,
+        "h": 50,
+        "leftPct": 5.556,
+        "topPct": 45.02,
+        "widthPct": 11.372,
+        "heightPct": 2.441,
+        "defaultText": "线索",
+        "align": "center"
+      },
+      "activeGlowOverlay": {
+        "x": 42,
+        "y": 826,
+        "w": 178,
+        "h": 166,
+        "leftPct": 3.646,
+        "topPct": 40.332,
+        "widthPct": 15.451,
+        "heightPct": 8.105,
+        "asset": "assets/tabs/tab_glow_mask_rgba.png",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+      }
+    },
+    {
+      "id": "info",
+      "label": "信息",
+      "hitArea": {
+        "x": 52,
+        "y": 1012,
+        "w": 152,
+        "h": 152,
+        "leftPct": 4.514,
+        "topPct": 49.414,
+        "widthPct": 13.194,
+        "heightPct": 7.422
+      },
+      "paperBounds": {
+        "x": 58,
+        "y": 1018,
+        "w": 143,
+        "h": 140,
+        "leftPct": 5.035,
+        "topPct": 49.707,
+        "widthPct": 12.413,
+        "heightPct": 6.836
+      },
+      "icon": {
+        "x": 96,
+        "y": 1042,
+        "w": 66,
+        "h": 40,
+        "leftPct": 8.333,
+        "topPct": 50.879,
+        "widthPct": 5.729,
+        "heightPct": 1.953,
+        "asset": "assets/icons/icon_tab_info.png",
+        "zIndex": 4
+      },
+      "labelTextArea": {
+        "x": 64,
+        "y": 1100,
+        "w": 131,
+        "h": 50,
+        "leftPct": 5.556,
+        "topPct": 53.711,
+        "widthPct": 11.372,
+        "heightPct": 2.441,
+        "defaultText": "信息",
+        "align": "center"
+      },
+      "activeGlowOverlay": {
+        "x": 42,
+        "y": 1004,
+        "w": 178,
+        "h": 166,
+        "leftPct": 3.646,
+        "topPct": 49.023,
+        "widthPct": 15.451,
+        "heightPct": 8.105,
+        "asset": "assets/tabs/tab_glow_mask_rgba.png",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+      }
+    }
+  ],
+  "contentAreaBounds": {
+    "x": 234,
+    "y": 720,
+    "w": 834,
+    "h": 1016,
+    "leftPct": 20.312,
+    "topPct": 35.156,
+    "widthPct": 72.396,
+    "heightPct": 49.609,
+    "note": "切换左侧标签时，仅替换此区域内容，上方头像与简介保持常驻"
+  },
+  "tabViews": {
+    "overview": {
+      "panels": [
+        {
+          "id": "core_attributes",
+          "panelFrame": {
+            "x": 235,
+            "y": 748,
+            "w": 833,
+            "h": 148,
+            "leftPct": 20.399,
+            "topPct": 36.523,
+            "widthPct": 72.309,
+            "heightPct": 7.227,
+            "asset": "assets/frames/panel_core.png",
+            "zIndex": 2
+          },
+          "sectionRibbon": {
+            "x": 234,
+            "y": 720,
+            "w": 258,
+            "h": 62,
+            "leftPct": 20.312,
+            "topPct": 35.156,
+            "widthPct": 22.396,
+            "heightPct": 3.027,
+            "asset": "assets/frames/ribbon_section.png",
+            "zIndex": 3
+          },
+          "sectionTitleSlot": {
+            "x": 250,
+            "y": 724,
+            "w": 212,
+            "h": 50,
+            "leftPct": 21.701,
+            "topPct": 35.352,
+            "widthPct": 18.403,
+            "heightPct": 2.441,
+            "defaultText": "核心属性"
+          },
+          "items": [
+            {
+              "id": "sanity",
+              "label": "理智",
+              "icon": {
+                "x": 283,
+                "y": 791,
+                "w": 70,
+                "h": 68,
+                "leftPct": 24.566,
+                "topPct": 38.623,
+                "widthPct": 6.076,
+                "heightPct": 3.32,
+                "asset": "assets/icons/icon_brain.png",
+                "zIndex": 3
+              },
+              "textArea": {
+                "x": 360,
+                "y": 788,
+                "w": 120,
+                "h": 76,
+                "leftPct": 31.25,
+                "topPct": 38.477,
+                "widthPct": 10.417,
+                "heightPct": 3.711
+              }
+            },
+            {
+              "id": "hp",
+              "label": "生命",
+              "icon": {
+                "x": 506,
+                "y": 796,
+                "w": 61,
+                "h": 59,
+                "leftPct": 43.924,
+                "topPct": 38.867,
+                "widthPct": 5.295,
+                "heightPct": 2.881,
+                "asset": "assets/icons/icon_heart.png",
+                "zIndex": 3
+              },
+              "textArea": {
+                "x": 578,
+                "y": 788,
+                "w": 112,
+                "h": 76,
+                "leftPct": 50.174,
+                "topPct": 38.477,
+                "widthPct": 9.722,
+                "heightPct": 3.711
+              }
+            },
+            {
+              "id": "ap",
+              "label": "行动",
+              "icon": {
+                "x": 705,
+                "y": 794,
+                "w": 66,
+                "h": 63,
+                "leftPct": 61.198,
+                "topPct": 38.77,
+                "widthPct": 5.729,
+                "heightPct": 3.076,
+                "asset": "assets/icons/icon_run.png",
+                "zIndex": 3
+              },
+              "textArea": {
+                "x": 780,
+                "y": 788,
+                "w": 95,
+                "h": 76,
+                "leftPct": 67.708,
+                "topPct": 38.477,
+                "widthPct": 8.247,
+                "heightPct": 3.711
+              }
+            },
+            {
+              "id": "luck",
+              "label": "幸运",
+              "icon": {
+                "x": 896,
+                "y": 793,
+                "w": 61,
+                "h": 64,
+                "leftPct": 77.778,
+                "topPct": 38.721,
+                "widthPct": 5.295,
+                "heightPct": 3.125,
+                "asset": "assets/icons/icon_dice.png",
+                "zIndex": 3
+              },
+              "textArea": {
+                "x": 968,
+                "y": 788,
+                "w": 84,
+                "h": 76,
+                "leftPct": 84.028,
+                "topPct": 38.477,
+                "widthPct": 7.292,
+                "heightPct": 3.711
+              }
+            }
+          ]
+        },
+        {
+          "id": "main_skills",
+          "panelFrame": {
+            "x": 235,
+            "y": 940,
+            "w": 833,
+            "h": 234,
+            "leftPct": 20.399,
+            "topPct": 45.898,
+            "widthPct": 72.309,
+            "heightPct": 11.426,
+            "asset": "assets/frames/panel_skills.png",
+            "zIndex": 2
+          },
+          "sectionRibbon": {
+            "x": 234,
+            "y": 912,
+            "w": 258,
+            "h": 62,
+            "leftPct": 20.312,
+            "topPct": 44.531,
+            "widthPct": 22.396,
+            "heightPct": 3.027,
+            "asset": "assets/frames/ribbon_section.png",
+            "zIndex": 3
+          },
+          "sectionTitleSlot": {
+            "x": 250,
+            "y": 916,
+            "w": 212,
+            "h": 50,
+            "leftPct": 21.701,
+            "topPct": 44.727,
+            "widthPct": 18.403,
+            "heightPct": 2.441,
+            "defaultText": "主要技能"
+          },
+          "moreButtonArea": {
+            "x": 955,
+            "y": 946,
+            "w": 91,
+            "h": 36,
+            "leftPct": 82.899,
+            "topPct": 46.191,
+            "widthPct": 7.899,
+            "heightPct": 1.758,
+            "defaultText": "更多"
+          },
+          "moreArrowIcon": {
+            "x": 1006,
+            "y": 949,
+            "w": 29,
+            "h": 26,
+            "leftPct": 87.326,
+            "topPct": 46.338,
+            "widthPct": 2.517,
+            "heightPct": 1.27,
+            "asset": "assets/icons/icon_more_arrows.png",
+            "zIndex": 3
+          },
+          "slots": [
+            {
+              "id": "investigate",
+              "label": "调查",
+              "slotFrame": {
+                "x": 336,
+                "y": 994,
+                "w": 143,
+                "h": 132,
+                "leftPct": 29.167,
+                "topPct": 48.535,
+                "widthPct": 12.413,
+                "heightPct": 6.445,
+                "asset": "assets/frames/slot_frame_square.png",
+                "zIndex": 3
+              },
+              "icon": {
+                "x": 369,
+                "y": 998,
+                "w": 78,
+                "h": 83,
+                "leftPct": 32.031,
+                "topPct": 48.73,
+                "widthPct": 6.771,
+                "heightPct": 4.053,
+                "asset": "assets/icons/icon_magnifier.png",
+                "zIndex": 4
+              },
+              "textArea": {
+                "x": 342,
+                "y": 1084,
+                "w": 132,
+                "h": 78,
+                "leftPct": 29.688,
+                "topPct": 52.93,
+                "widthPct": 11.458,
+                "heightPct": 3.809
+              }
+            },
+            {
+              "id": "knowledge",
+              "label": "知识",
+              "slotFrame": {
+                "x": 578,
+                "y": 994,
+                "w": 143,
+                "h": 132,
+                "leftPct": 50.174,
+                "topPct": 48.535,
+                "widthPct": 12.413,
+                "heightPct": 6.445,
+                "asset": "assets/frames/slot_frame_square.png",
+                "zIndex": 3
+              },
+              "icon": {
+                "x": 601,
+                "y": 1005,
+                "w": 98,
+                "h": 70,
+                "leftPct": 52.17,
+                "topPct": 49.072,
+                "widthPct": 8.507,
+                "heightPct": 3.418,
+                "asset": "assets/icons/icon_book.png",
+                "zIndex": 4
+              },
+              "textArea": {
+                "x": 584,
+                "y": 1084,
+                "w": 132,
+                "h": 78,
+                "leftPct": 50.694,
+                "topPct": 52.93,
+                "widthPct": 11.458,
+                "heightPct": 3.809
+              }
+            },
+            {
+              "id": "persuade",
+              "label": "交涉",
+              "slotFrame": {
+                "x": 820,
+                "y": 994,
+                "w": 143,
+                "h": 132,
+                "leftPct": 71.181,
+                "topPct": 48.535,
+                "widthPct": 12.413,
+                "heightPct": 6.445,
+                "asset": "assets/frames/slot_frame_square.png",
+                "zIndex": 3
+              },
+              "icon": {
+                "x": 852,
+                "y": 1007,
+                "w": 81,
+                "h": 66,
+                "leftPct": 73.958,
+                "topPct": 49.17,
+                "widthPct": 7.031,
+                "heightPct": 3.223,
+                "asset": "assets/icons/icon_speak.png",
+                "zIndex": 4
+              },
+              "textArea": {
+                "x": 826,
+                "y": 1084,
+                "w": 132,
+                "h": 78,
+                "leftPct": 71.701,
+                "topPct": 52.93,
+                "widthPct": 11.458,
+                "heightPct": 3.809
+              }
+            }
+          ]
+        },
+        {
+          "id": "inventory_preview",
+          "panelFrame": {
+            "x": 235,
+            "y": 1216,
+            "w": 833,
+            "h": 214,
+            "leftPct": 20.399,
+            "topPct": 59.375,
+            "widthPct": 72.309,
+            "heightPct": 10.449,
+            "asset": "assets/frames/panel_inventory.png",
+            "zIndex": 2
+          },
+          "sectionRibbon": {
+            "x": 234,
+            "y": 1188,
+            "w": 258,
+            "h": 62,
+            "leftPct": 20.312,
+            "topPct": 58.008,
+            "widthPct": 22.396,
+            "heightPct": 3.027,
+            "asset": "assets/frames/ribbon_section.png",
+            "zIndex": 3
+          },
+          "sectionTitleSlot": {
+            "x": 250,
+            "y": 1192,
+            "w": 212,
+            "h": 50,
+            "leftPct": 21.701,
+            "topPct": 58.203,
+            "widthPct": 18.403,
+            "heightPct": 2.441,
+            "defaultText": "持有物"
+          },
+          "moreButtonArea": {
+            "x": 955,
+            "y": 1220,
+            "w": 91,
+            "h": 36,
+            "leftPct": 82.899,
+            "topPct": 59.57,
+            "widthPct": 7.899,
+            "heightPct": 1.758,
+            "defaultText": "更多"
+          },
+          "moreArrowIcon": {
+            "x": 1006,
+            "y": 1223,
+            "w": 29,
+            "h": 26,
+            "leftPct": 87.326,
+            "topPct": 59.717,
+            "widthPct": 2.517,
+            "heightPct": 1.27,
+            "asset": "assets/icons/icon_more_arrows.png",
+            "zIndex": 3
+          },
+          "slots": [
+            {
+              "id": "notebook",
+              "slotFrame": {
+                "x": 299,
+                "y": 1264,
+                "w": 138,
+                "h": 127,
+                "leftPct": 25.955,
+                "topPct": 61.719,
+                "widthPct": 11.979,
+                "heightPct": 6.201,
+                "asset": "assets/frames/slot_frame_square.png",
+                "zIndex": 3
+              },
+              "itemImage": {
+                "x": 313,
+                "y": 1272,
+                "w": 110,
+                "h": 113,
+                "leftPct": 27.17,
+                "topPct": 62.109,
+                "widthPct": 9.549,
+                "heightPct": 5.518,
+                "asset": "assets/items/item_notebook.png",
+                "zIndex": 4
+              }
+            },
+            {
+              "id": "watch",
+              "slotFrame": {
+                "x": 455,
+                "y": 1264,
+                "w": 138,
+                "h": 127,
+                "leftPct": 39.497,
+                "topPct": 61.719,
+                "widthPct": 11.979,
+                "heightPct": 6.201,
+                "asset": "assets/frames/slot_frame_square.png",
+                "zIndex": 3
+              },
+              "itemImage": {
+                "x": 480,
+                "y": 1270,
+                "w": 87,
+                "h": 115,
+                "leftPct": 41.667,
+                "topPct": 62.012,
+                "widthPct": 7.552,
+                "heightPct": 5.615,
+                "asset": "assets/items/item_watch.png",
+                "zIndex": 4
+              }
+            },
+            {
+              "id": "flashlight",
+              "slotFrame": {
+                "x": 611,
+                "y": 1264,
+                "w": 138,
+                "h": 127,
+                "leftPct": 53.038,
+                "topPct": 61.719,
+                "widthPct": 11.979,
+                "heightPct": 6.201,
+                "asset": "assets/frames/slot_frame_square.png",
+                "zIndex": 3
+              },
+              "itemImage": {
+                "x": 625,
+                "y": 1284,
+                "w": 110,
+                "h": 88,
+                "leftPct": 54.253,
+                "topPct": 62.695,
+                "widthPct": 9.549,
+                "heightPct": 4.297,
+                "asset": "assets/items/item_flashlight.png",
+                "zIndex": 4
+              }
+            },
+            {
+              "id": "bottle",
+              "slotFrame": {
+                "x": 767,
+                "y": 1264,
+                "w": 138,
+                "h": 127,
+                "leftPct": 66.58,
+                "topPct": 61.719,
+                "widthPct": 11.979,
+                "heightPct": 6.201,
+                "asset": "assets/frames/slot_frame_square.png",
+                "zIndex": 3
+              },
+              "itemImage": {
+                "x": 810,
+                "y": 1272,
+                "w": 53,
+                "h": 112,
+                "leftPct": 70.312,
+                "topPct": 62.109,
+                "widthPct": 4.601,
+                "heightPct": 5.469,
+                "asset": "assets/items/item_bottle.png",
+                "zIndex": 4
+              }
+            }
+          ]
+        },
+        {
+          "id": "clues_preview",
+          "panelFrame": {
+            "x": 235,
+            "y": 1472,
+            "w": 833,
+            "h": 264,
+            "leftPct": 20.399,
+            "topPct": 71.875,
+            "widthPct": 72.309,
+            "heightPct": 12.891,
+            "asset": "assets/frames/panel_clues.png",
+            "zIndex": 2
+          },
+          "sectionRibbon": {
+            "x": 234,
+            "y": 1444,
+            "w": 258,
+            "h": 62,
+            "leftPct": 20.312,
+            "topPct": 70.508,
+            "widthPct": 22.396,
+            "heightPct": 3.027,
+            "asset": "assets/frames/ribbon_section.png",
+            "zIndex": 3
+          },
+          "sectionTitleSlot": {
+            "x": 250,
+            "y": 1448,
+            "w": 212,
+            "h": 50,
+            "leftPct": 21.701,
+            "topPct": 70.703,
+            "widthPct": 18.403,
+            "heightPct": 2.441,
+            "defaultText": "线索"
+          },
+          "moreButtonArea": {
+            "x": 955,
+            "y": 1476,
+            "w": 91,
+            "h": 36,
+            "leftPct": 82.899,
+            "topPct": 72.07,
+            "widthPct": 7.899,
+            "heightPct": 1.758,
+            "defaultText": "更多"
+          },
+          "moreArrowIcon": {
+            "x": 1006,
+            "y": 1479,
+            "w": 29,
+            "h": 26,
+            "leftPct": 87.326,
+            "topPct": 72.217,
+            "widthPct": 2.517,
+            "heightPct": 1.27,
+            "asset": "assets/icons/icon_more_arrows.png",
+            "zIndex": 3
+          },
+          "rows": [
+            {
+              "bulletIcon": {
+                "x": 294,
+                "y": 1529,
+                "w": 39,
+                "h": 38,
+                "leftPct": 25.521,
+                "topPct": 74.658,
+                "widthPct": 3.385,
+                "heightPct": 1.855,
+                "asset": "assets/icons/icon_clue_bullet.png",
+                "zIndex": 3
+              },
+              "textArea": {
+                "x": 350,
+                "y": 1526,
+                "w": 660,
+                "h": 44,
+                "leftPct": 30.382,
+                "topPct": 74.512,
+                "widthPct": 57.292,
+                "heightPct": 2.148
+              }
+            },
+            {
+              "bulletIcon": {
+                "x": 294,
+                "y": 1583,
+                "w": 39,
+                "h": 38,
+                "leftPct": 25.521,
+                "topPct": 77.295,
+                "widthPct": 3.385,
+                "heightPct": 1.855,
+                "asset": "assets/icons/icon_clue_bullet.png",
+                "zIndex": 3
+              },
+              "textArea": {
+                "x": 350,
+                "y": 1580,
+                "w": 660,
+                "h": 44,
+                "leftPct": 30.382,
+                "topPct": 77.148,
+                "widthPct": 57.292,
+                "heightPct": 2.148
+              }
+            },
+            {
+              "bulletIcon": {
+                "x": 294,
+                "y": 1637,
+                "w": 39,
+                "h": 38,
+                "leftPct": 25.521,
+                "topPct": 79.932,
+                "widthPct": 3.385,
+                "heightPct": 1.855,
+                "asset": "assets/icons/icon_clue_bullet.png",
+                "zIndex": 3
+              },
+              "textArea": {
+                "x": 350,
+                "y": 1634,
+                "w": 660,
+                "h": 44,
+                "leftPct": 30.382,
+                "topPct": 79.785,
+                "widthPct": 57.292,
+                "heightPct": 2.148
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "largePanelTemplate": {
+      "appliesToTabs": [
+        "skills",
+        "inventory",
+        "clues",
+        "info"
+      ],
+      "panelFrame": {
+        "x": 235,
+        "y": 748,
+        "w": 833,
+        "h": 988,
+        "leftPct": 20.399,
+        "topPct": 36.523,
+        "widthPct": 72.309,
+        "heightPct": 48.242,
+        "asset": "assets/frames/panel_large.png",
+        "zIndex": 2
+      },
+      "sectionRibbon": {
+        "x": 234,
+        "y": 720,
+        "w": 286,
+        "h": 68,
+        "leftPct": 20.312,
+        "topPct": 35.156,
+        "widthPct": 24.826,
+        "heightPct": 3.32,
+        "asset": "assets/frames/ribbon_section.png",
+        "zIndex": 3
+      },
+      "sectionTitleSlot": {
+        "x": 252,
+        "y": 725,
+        "w": 236,
+        "h": 53,
+        "leftPct": 21.875,
+        "topPct": 35.4,
+        "widthPct": 20.486,
+        "heightPct": 2.588,
+        "defaultText": "标签页标题（如：技能 / 持有物 / 线索 / 信息）"
+      },
+      "safeInnerContentArea": {
+        "x": 268,
+        "y": 795,
+        "w": 768,
+        "h": 907,
+        "leftPct": 23.264,
+        "topPct": 38.818,
+        "widthPct": 66.667,
+        "heightPct": 44.287,
+        "note": "大号暗色底框内部可滚动/排布内容的安全区"
+      }
+    }
+  }
+}

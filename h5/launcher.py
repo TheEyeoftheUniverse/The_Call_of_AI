@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""联调一期启动器（门缝）。
+
+职责（见 agent_notes/ds-order-wiring.md 第 1 节）：
+  1. 组装引擎 config（provider 全部指向 dev-main），密钥只读进内存；
+  2. 进程内起引擎：asyncio 后台线程里 `await plugin.initialize()`，
+     initialize() 内部沿用引擎自己的 start_webui_server（Hypercorn）绑 8901；
+  3. 前台 stdlib ThreadingHTTPServer（默认 8900，WIRING_PORT 可改）：
+       /trpg/*  → 反向代理到 127.0.0.1:8901（透传 method/headers/cookie/body/状态码）
+       其余路径 → 静态供 files/h5-page/，响应时若无 trpg_session cookie 则补种一个
+       /        → index.html
+  4. OAuth（玩家魔粒路线，见 agent_notes/oauth-design.md）：
+       /login         → 302 跳魔搭 OIDC 授权端点（无 OAUTH_CLIENT_ID 时 503）
+       /auth/callback → 校验 state → 换 token → 存服务器端 token 表 → 303 回 /
+       /logout        → 删当前会话 token → 303 回 /
+       /oauth/status  → {"enabled": bool, "logged_in": bool}（绝不含 token）
+       代理转发 POST /trpg/api/start|action 时按会话注入 custom_api（玩家自己的魔粒）
+
+只依赖 stdlib + 引擎自带的 Quart/Hypercorn/httpx，不新增任何第三方依赖。
+引擎仓库只读：本文件不写引擎目录下任何文件。
+
+红线：access_token 与 OAUTH_CLIENT_SECRET 绝不写日志、绝不回给浏览器、
+绝不进任何 cookie（token 只存本进程内存表，key = trpg_session cookie 值）。
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import http.client
+import importlib
+import json
+import mimetypes
+import os
+import re
+import secrets as _secrets
+import socket
+import sys
+import threading
+import time
+import types
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
+
+# ── 环境消毒（必须在引擎被 import 之前）──────────────────────────
+# 本机 VM 的 no_proxy 含 "[::1]" 这类带括号条目：httpx 在构造客户端解析
+# no_proxy 时会抛 InvalidURL("Invalid port: ':1]'")，引擎每个 provider
+# 调用都在建 client 时死掉（表现为「所有候选模型都不可用」，2026-11-23
+# 验收时抓到）。启动器进程的出网只有本地隧道 / 部署环境的直连 API，
+# 一律不需要代理：摘掉全部 *_proxy 并把 no_proxy 收成干净值。
+for _k in ("http_proxy", "https_proxy", "all_proxy",
+           "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+    os.environ.pop(_k, None)
+os.environ["no_proxy"] = "localhost,127.0.0.1,::1"
+os.environ["NO_PROXY"] = "localhost,127.0.0.1,::1"
+
+# agent_notes/wiring/launcher.py → 上三级 = 目标工作区根
+WIRING_DIR = os.path.dirname(os.path.abspath(__file__))
+WS_ROOT = os.path.dirname(os.path.dirname(WIRING_DIR))
+ENGINE_ROOT = os.path.join(WS_ROOT, "The-Call-of-AI")
+H5_ROOT = os.path.join(WS_ROOT, "files", "h5-page")
+
+SECRETS_PATH = os.path.expanduser("~/workspace/.secrets/magpie-caller.env")
+PACKAGE_NAME = "tcoai"
+
+DEV_PROVIDER_ID = "dev-main"
+# 联调用模型（仅本机开发配置，不是比赛预置模型决定）：DS-V4.1-Flash 在魔搭
+# 推理上对引擎形提示词会把 <think> 内联进 content，RuleAI 的严格 JSON 解析
+# 直接死（2026-11-23 抓包实证）；GLM-5.2 的 reasoning 与 content 分离、输出
+# 干净 JSON，先用它把联调打通。预置模型 DS vs GLM 的同段试玩仍按原计划后置。
+# 2026-11-23 主开发者拍板：弃 GLM-5.2（「太蠢」），改用 SCNet 的 GLM-5.3-Flash
+#（Magpie 路由 scnet-glm/GLM-5.3-Flash）。注意：5.3F 不在魔搭 API-Inference
+# 名单上，此为开发/联调路线；比赛预置路线在 API 期另定。实测：JSON 干净、
+# reasoning 分离、13 秒级。
+DEV_MODEL = os.environ.get("PROVIDER_MODEL") or "scnet-glm/GLM-5.3-Flash"
+ENGINE_MODULE_NAME = "default_module"
+
+COOKIE_NAME = "trpg_session"
+COOKIE_MAX_AGE = 604800  # 7 天，与引擎 GET /trpg/ 一致
+
+# ── OAuth（玩家魔粒路线，见 agent_notes/oauth-design.md）──────────────
+# 平台运行时注入这些 env（创空间 OAuth 设置启用后）；本地联调一个都没有，
+# /login 返回 503、/oauth/status enabled=false，其余行为与现状完全一致。
+OPENID_PROVIDER_URL = (
+    os.environ.get("OPENID_PROVIDER_URL") or "https://www.modelscope.cn/openid"
+).rstrip("/")
+OAUTH_CLIENT_ID = os.environ.get("OAUTH_CLIENT_ID") or ""
+OAUTH_CLIENT_SECRET = os.environ.get("OAUTH_CLIENT_SECRET") or ""
+OAUTH_SCOPES = os.environ.get("OAUTH_SCOPES") or "openid profile api-inference"
+STUDIO_HOST = os.environ.get("STUDIO_HOST") or ""
+# 注入到引擎 custom_api 的预置模型（比赛预置路线；本地联调可覆盖）
+OAUTH_INJECT_MODEL = os.environ.get("PROVIDER_MODEL") or "deepseek-ai/DeepSeek-V4-Pro-0813"
+OAUTH_INJECT_BASE_URL = "https://api-inference.modelscope.cn/v1"
+# 仅本地测试注入逻辑用：塞一个假 token 进 token 表。绝不出现在任何部署配置里。
+OAUTH_FAKE_TOKEN_FOR_TEST = os.environ.get("OAUTH_FAKE_TOKEN_FOR_TEST") or ""
+
+OAUTH_STATE_TTL = 600.0  # 授权 state 有效期（秒）
+OAUTH_ENABLED = bool(OAUTH_CLIENT_ID and OAUTH_CLIENT_SECRET)
+
+_oauth_lock = threading.Lock()
+# state → 到期时间戳（服务器端存，绝不进 cookie）
+_oauth_states: dict = {}
+# trpg_session cookie 值 → access_token（只存本进程内存，绝不落盘/回浏览器）
+_oauth_tokens: dict = {}
+# OIDC 发现结果进程内缓存：{"authorization_endpoint":..., "token_endpoint":...}
+_oidc_cache: dict = {}
+
+
+def _oidc_endpoints() -> dict:
+    """GET {OPENID_PROVIDER_URL}/.well-known/openid-configuration，进程内缓存。
+
+    只取 authorization_endpoint / token_endpoint 两个值。失败抛 RuntimeError，
+    由调用方转成 502/503，绝不把响应体细节写日志。
+    """
+    if _oidc_cache.get("authorization_endpoint") and _oidc_cache.get("token_endpoint"):
+        return _oidc_cache
+    url = f"{OPENID_PROVIDER_URL}/.well-known/openid-configuration"
+    import httpx
+
+    resp = httpx.get(url, timeout=10.0, follow_redirects=True)
+    resp.raise_for_status()
+    doc = resp.json()
+    _oidc_cache["authorization_endpoint"] = doc["authorization_endpoint"]
+    _oidc_cache["token_endpoint"] = doc["token_endpoint"]
+    return _oidc_cache
+
+
+def _new_state() -> str:
+    """生成随机 state 并登记到期时间；顺手清掉过期条目。"""
+    state = _secrets.token_urlsafe(24)
+    now = time.time()
+    with _oauth_lock:
+        for stale in [s for s, exp in _oauth_states.items() if exp <= now]:
+            _oauth_states.pop(stale, None)
+        _oauth_states[state] = now + OAUTH_STATE_TTL
+    return state
+
+
+def _consume_state(state: str) -> bool:
+    """校验并一次性消费 state（对不上/过期 → False）。"""
+    if not state:
+        return False
+    with _oauth_lock:
+        exp = _oauth_states.pop(state, None)
+    return bool(exp and exp >= time.time())
+
+
+def _token_for(session_key: str) -> str:
+    with _oauth_lock:
+        return _oauth_tokens.get(session_key, "")
+
+
+def _store_token(session_key: str, access_token: str) -> None:
+    with _oauth_lock:
+        _oauth_tokens[session_key] = access_token
+
+
+def _drop_token(session_key: str) -> None:
+    with _oauth_lock:
+        _oauth_tokens.pop(session_key, None)
+
+
+def _exchange_code(code: str, redirect_uri: str) -> str:
+    """用授权码换 access_token，只返回 token 字符串本身（失败抛异常）。
+
+    红线：token / client_secret 绝不进日志、绝不进异常消息。
+    """
+    import httpx
+
+    token_endpoint = _oidc_endpoints()["token_endpoint"]
+    resp = httpx.post(
+        token_endpoint,
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "client_id": OAUTH_CLIENT_ID,
+            "client_secret": OAUTH_CLIENT_SECRET,
+        },
+        headers={"Accept": "application/json"},
+        timeout=15.0,
+        follow_redirects=True,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"token exchange failed: HTTP {resp.status_code}")
+    access_token = (resp.json() or {}).get("access_token") or ""
+    if not access_token:
+        raise RuntimeError("token exchange failed: no access_token in response")
+    return access_token
+
+
+def _inject_custom_api(body: bytes, session_key: str) -> bytes:
+    """按会话注入 custom_api（玩家自己的魔粒）。
+
+    - token 表无当前会话 token → 原样返回；
+    - 请求体不是 JSON / 解析失败 / 不是 dict → 原样返回，绝不报错；
+    - 已带 custom_api → 原样返回（尊重请求自带配置）。
+    """
+    access_token = _token_for(session_key)
+    if not access_token:
+        return body
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except Exception:
+        return body
+    if not isinstance(payload, dict) or payload.get("custom_api"):
+        return body
+    payload["custom_api"] = {
+        "oauth": {
+            "base_url": OAUTH_INJECT_BASE_URL,
+            "api_key": access_token,
+            "model": OAUTH_INJECT_MODEL,
+        }
+    }
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+FRONTEND_PORT = int(os.environ.get("WIRING_PORT") or 8900)
+ENGINE_PORT = int(os.environ.get("WIRING_ENGINE_PORT") or 8901)
+ENGINE_HOST = "127.0.0.1"
+
+
+# ─────────────────────────── config 组装 ───────────────────────────
+def read_secrets(path: str = SECRETS_PATH) -> dict:
+    """只读进内存。绝不打印、绝不落盘。
+
+    部署模式（创空间）：PROVIDER_API_KEY 直接以环境变量注入（Studio 保密
+    变量），不读任何文件；base_url / model 同理由 PROVIDER_BASE_URL /
+    PROVIDER_MODEL 覆盖。本地开发模式才读 magpie-caller.env。
+    """
+    env_key = os.environ.get("PROVIDER_API_KEY")
+    if env_key:
+        return {
+            "base_url": os.environ.get("PROVIDER_BASE_URL")
+            or "https://api-inference.modelscope.cn/v1",
+            "api_key": env_key,
+        }
+    if not os.path.exists(path):
+        # 无任何凭据（创空间还没配保密变量时）：空 key 启动，页面照常打开、
+        # 接口探活失败自动降级为样例演示；配好变量重启即真机。绝不崩启动。
+        return {
+            "base_url": os.environ.get("PROVIDER_BASE_URL")
+            or "https://api-inference.modelscope.cn/v1",
+            "api_key": "",
+        }
+    values = {}
+    with open(path, "r", encoding="utf-8") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip().strip('"').strip("'")
+    # 环境变量优先于文件值：文件里存的是 tailnet 直连地址，本机（及创空间容器）
+    # 根本路由不到 tailnet IP；run_dev.sh / 部署环境会把 MAGPIE_BASE_URL
+    # 覆盖成实际可达的地址（本地 SSH 隧道 127.0.0.1:<port>/v1 等）。
+    base_url = os.environ.get("MAGPIE_BASE_URL") or values.get("MAGPIE_BASE_URL", "")
+    api_key = values.get("MAGPIE_CALLER_KEY", "") or values.get("MAGPIE_KEY", "")
+    if not base_url or not api_key:
+        raise RuntimeError("magpie-caller.env 缺少 MAGPIE_BASE_URL 或 MAGPIE_CALLER_KEY")
+    return {"base_url": base_url, "api_key": api_key}
+
+
+def build_config(secrets: dict) -> dict:
+    """引擎各层选 provider 的键（见 _conf_schema.json + main.initialize()）全部指向 dev-main。
+
+    选 provider 的键共 6 个：
+      rule_ai_provider / rule_ai_provider_fallbacks
+      rhythm_ai_provider / rhythm_ai_provider_fallbacks
+      narrative_ai_provider / narrative_ai_provider_fallbacks
+    （story_ai 复用 narrative_ai_provider，无独立键。）
+    """
+    return {
+        "providers": {
+            DEV_PROVIDER_ID: {
+                "base_url": secrets["base_url"],
+                "api_key": secrets["api_key"],
+                "model": DEV_MODEL,
+            }
+        },
+        "rule_ai_provider": DEV_PROVIDER_ID,
+        "rule_ai_provider_fallbacks": [DEV_PROVIDER_ID],
+        "rhythm_ai_provider": DEV_PROVIDER_ID,
+        "rhythm_ai_provider_fallbacks": [DEV_PROVIDER_ID],
+        "narrative_ai_provider": DEV_PROVIDER_ID,
+        "narrative_ai_provider_fallbacks": [DEV_PROVIDER_ID],
+        "module_name": ENGINE_MODULE_NAME,
+        "webui_port": ENGINE_PORT,
+    }
+
+
+def load_engine():
+    """把引擎仓库当包 tcoai 加载（引擎内部全是相对导入），返回 tcoai.main 模块。"""
+    if PACKAGE_NAME not in sys.modules:
+        pkg = types.ModuleType(PACKAGE_NAME)
+        pkg.__path__ = [ENGINE_ROOT]
+        sys.modules[PACKAGE_NAME] = pkg
+    return importlib.import_module(f"{PACKAGE_NAME}.main")
+
+
+# ─────────────────────────── 引擎线程 ───────────────────────────
+def start_engine(plugin) -> threading.Thread:
+    def _run():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(plugin.initialize())
+        loop.run_forever()
+
+    thread = threading.Thread(target=_run, name="tcoai-engine", daemon=True)
+    thread.start()
+    return thread
+
+
+def wait_port(host: str, port: int, timeout: float = 60.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=1.0):
+                return True
+        except OSError:
+            time.sleep(0.2)
+    return False
+
+
+# ─────────────────────────── 前台 ───────────────────────────
+HOP_BY_HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "transfer-encoding",
+    "te",
+    "trailer",
+    "upgrade",
+}
+TEXTUAL = ("text/", "application/javascript", "application/json", "image/svg+xml")
+
+
+def _content_type(path: str) -> str:
+    ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    if ctype.startswith(TEXTUAL):
+        return f"{ctype}; charset=utf-8"
+    return ctype
+
+
+class FrontendHandler(BaseHTTPRequestHandler):
+    server_version = "tcoai-wiring/1.0"
+    protocol_version = "HTTP/1.1"
+
+    # 静默默认日志噪声收敛一点，保留一行访问记录
+    def log_message(self, fmt, *args):  # noqa: D401
+        sys.stderr.write("[front] %s - %s\n" % (self.address_string(), fmt % args))
+
+    # ── HTTP 方法入口 ──
+    def do_GET(self):
+        self._dispatch()
+
+    def do_HEAD(self):
+        self._dispatch()
+
+    def do_POST(self):
+        self._dispatch()
+
+    def do_PUT(self):
+        self._dispatch()
+
+    def do_PATCH(self):
+        self._dispatch()
+
+    def do_DELETE(self):
+        self._dispatch()
+
+    def do_OPTIONS(self):
+        self._dispatch()
+
+    def _dispatch(self):
+        try:
+            path = urlsplit(self.path).path
+            if path == "/trpg" or path.startswith("/trpg/"):
+                self._proxy()
+            elif path == "/login":
+                self._oauth_login()
+            elif path == "/auth/callback":
+                self._oauth_callback()
+            elif path == "/logout":
+                self._oauth_logout()
+            elif path == "/oauth/status":
+                self._oauth_status()
+            elif path == "/__echo" and os.environ.get("OAUTH_FAKE_TOKEN_FOR_TEST"):
+                self._echo_body()
+            else:
+                self._static(path)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:  # 前台永不因单请求异常崩掉
+            try:
+                self._send_json(500, {"error": f"front error: {exc}"})
+            except Exception:
+                pass
+
+    # ── cookie 工具 ──
+    def _cookie_value(self, name: str) -> str:
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            key, _, value = part.strip().partition("=")
+            if key.strip() == name and value.strip():
+                return value.strip()
+        return ""
+
+    def _has_session_cookie(self) -> bool:
+        return bool(self._cookie_value(COOKIE_NAME))
+
+    def _ensure_session_cookie(self) -> str:
+        """返回当前会话 key；无 trpg_session cookie 则现种一个并返回新值。"""
+        existing = self._cookie_value(COOKIE_NAME)
+        if existing:
+            return existing
+        fresh = uuid.uuid4()
+        self.send_header(
+            "Set-Cookie",
+            f"{COOKIE_NAME}={fresh}; Max-Age={COOKIE_MAX_AGE}; Path=/; SameSite=Lax",
+        )
+        return str(fresh)
+
+    # ── OAuth 路由 ──
+    def _oauth_login(self):
+        if not OAUTH_ENABLED:
+            body = "OAuth 未启用".encode("utf-8")
+            self.send_response(503)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+        try:
+            endpoints = _oidc_endpoints()
+        except Exception:
+            self._send_json(502, {"error": "oauth provider unreachable"})
+            return
+        redirect_uri = f"https://{STUDIO_HOST or self.headers.get('Host')}/auth/callback"
+        query = urlencode(
+            {
+                "client_id": OAUTH_CLIENT_ID,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": OAUTH_SCOPES,
+                "state": _new_state(),
+            }
+        )
+        self.send_response(302)
+        self.send_header("Location", f"{endpoints['authorization_endpoint']}?{query}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _oauth_callback(self):
+        query = dict(parse_qsl(urlsplit(self.path).query, keep_blank_values=True))
+        if not _consume_state(query.get("state", "")):
+            self._send_json(400, {"error": "invalid state"})
+            return
+        code = query.get("code", "")
+        redirect_uri = f"https://{STUDIO_HOST or self.headers.get('Host')}/auth/callback"
+        if not code:
+            self.send_response(303)
+            self.send_header("Location", "/?oauth_error=1")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        try:
+            access_token = _exchange_code(code, redirect_uri)
+        except Exception:
+            # 不露细节：token / secret / 上游响应体绝不进日志或响应
+            self.send_response(303)
+            self.send_header("Location", "/?oauth_error=1")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        # 无 cookie 先按现有逻辑种一个，再以 cookie 值为 key 存 token
+        session_key = self._ensure_session_cookie()
+        _store_token(session_key, access_token)
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _oauth_logout(self):
+        _drop_token(self._cookie_value(COOKIE_NAME))
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _oauth_status(self):
+        session_key = self._cookie_value(COOKIE_NAME)
+        self._send_json(
+            200,
+            {"enabled": OAUTH_ENABLED, "logged_in": bool(_token_for(session_key))},
+        )
+
+    def _echo_body(self):
+        """仅 OAUTH_FAKE_TOKEN_FOR_TEST 本地测试时存在的回显端点（无 env 即 404）。"""
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length > 0 else b""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            self.wfile.write(body)
+
+    # ── 反向代理 ──
+    def _proxy(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length > 0 else None
+
+        # OAuth 注入：POST /trpg/api/start|action 且当前会话有 token 时，
+        # 给请求体补 custom_api（玩家自己的魔粒）。非 JSON/解析失败原样转发。
+        split = urlsplit(self.path)
+        if (
+            self.command == "POST"
+            and split.path in ("/trpg/api/start", "/trpg/api/action")
+            and body
+        ):
+            session_key = self._cookie_value(COOKIE_NAME)
+            body = _inject_custom_api(body, session_key)
+
+        headers = {}
+        for key, value in self.headers.items():
+            if key.lower() in HOP_BY_HOP or key.lower() == "host":
+                continue
+            headers[key] = value
+        headers["Host"] = f"{ENGINE_HOST}:{ENGINE_PORT}"
+        headers["Content-Length"] = str(len(body or b""))
+
+        conn = http.client.HTTPConnection(ENGINE_HOST, ENGINE_PORT, timeout=600)
+        try:
+            conn.request(self.command, self.path, body=body, headers=headers)
+            resp = conn.getresponse()
+            payload = resp.read()
+            self.send_response(resp.status)
+            for key, value in resp.getheaders():
+                lower = key.lower()
+                if lower in HOP_BY_HOP or lower in ("content-length", "date", "server"):
+                    continue
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            if self.command != "HEAD" and payload:
+                self.wfile.write(payload)
+        finally:
+            conn.close()
+
+    # ── 静态 ──
+    def _static(self, path: str):
+        rel = unquote(path.lstrip("/"))
+        if not rel:
+            rel = "index.html"
+        if rel.endswith("/"):
+            rel += "index.html"
+
+        full = os.path.normpath(os.path.join(H5_ROOT, rel))
+        if not (full == H5_ROOT or full.startswith(H5_ROOT + os.sep)):
+            self._send_json(404, {"error": "not found"})
+            return
+        if os.path.isdir(full):
+            full = os.path.join(full, "index.html")
+        if not os.path.isfile(full):
+            self._send_json(404, {"error": "not found"})
+            return
+
+        with open(full, "rb") as handle:
+            data = handle.read()
+
+        start, end, partial = 0, len(data) - 1, False
+        range_header = self.headers.get("Range") or ""
+        match = re.match(r"bytes=(\d*)-(\d*)$", range_header.strip())
+        if match and data:
+            if match.group(1):
+                start = int(match.group(1))
+                if match.group(2):
+                    end = min(int(match.group(2)), len(data) - 1)
+            elif match.group(2):
+                start = max(0, len(data) - int(match.group(2)))
+            if start <= end:
+                partial = True
+            else:
+                start, end, partial = 0, len(data) - 1, False
+        chunk = data[start:end + 1] if partial else data
+
+        self.send_response(206 if partial else 200)
+        self.send_header("Content-Type", _content_type(full))
+        self.send_header("Content-Length", str(len(chunk)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+        if not self._has_session_cookie():
+            self._ensure_session_cookie()
+        self.end_headers()
+        if self.command != "HEAD" and chunk:
+            self.wfile.write(chunk)
+
+    def _has_session_cookie(self) -> bool:
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name.strip() == COOKIE_NAME and value.strip():
+                return True
+        return False
+
+    def _send_json(self, status: int, payload: dict):
+        import json
+
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+
+# ─────────────────────────── main ───────────────────────────
+def main() -> int:
+    import logging
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+    secrets = read_secrets()
+    config = build_config(secrets)  # 密钥仅存在于内存中的 config 里
+    engine_main = load_engine()
+
+    plugin = engine_main.TheCallOfAIPlugin(config=config, provider_registry=None)
+
+    # 引擎事件循环必须跑在主线程：Hypercorn 的 serve() 会往循环上装信号处理器，
+    # 非主线程装不了（set_wakeup_fd only works in main thread）——第一版把引擎
+    # 放子线程正死于此（2026-11-23 本机验收时抓到并改）。
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.run_until_complete(plugin.initialize())
+
+    # 等端口必须在循环里等：WebUI 是 initialize() 在本循环上 create_task 起的，
+    # 主线程若用阻塞 wait_port 睡死，任务永远没机会监听（第二版正死于此）。
+    async def _await_engine_port() -> bool:
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            try:
+                with socket.create_connection((ENGINE_HOST, ENGINE_PORT), timeout=1.0):
+                    return True
+            except OSError:
+                await asyncio.sleep(0.2)
+        return False
+
+    if not loop.run_until_complete(_await_engine_port()):
+        print(f"[wiring] 引擎端口 {ENGINE_PORT} 未就绪，退出", file=sys.stderr)
+        return 1
+
+    # 仅本地测试注入逻辑：OAUTH_FAKE_TOKEN_FOR_TEST 存在时把假 token 绑到
+    # "test-session"（curl -H 'Cookie: trpg_session=test-session' 即可命中注入）。
+    # 该变量绝不出现在任何部署配置里，测完即从环境移除。
+    if OAUTH_FAKE_TOKEN_FOR_TEST:
+        _store_token("test-session", OAUTH_FAKE_TOKEN_FOR_TEST)
+        print(
+            "[wiring] OAUTH_FAKE_TOKEN_FOR_TEST: 本地测试假 token 已入表（key=test-session）",
+            flush=True,
+        )
+
+    httpd = ThreadingHTTPServer(("0.0.0.0", FRONTEND_PORT), FrontendHandler)
+    httpd.daemon_threads = True
+    front = threading.Thread(target=httpd.serve_forever, name="tcoai-front", daemon=True)
+    front.start()
+    print(f"[wiring] 引擎: http://{ENGINE_HOST}:{ENGINE_PORT}/trpg/", flush=True)
+    print(f"[wiring] 本地 URL: http://127.0.0.1:{FRONTEND_PORT}/", flush=True)
+    try:
+        loop.run_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

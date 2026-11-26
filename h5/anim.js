@@ -1,0 +1,336 @@
+/*
+ * anim.js —— 等待 / 眨眼动画播放器（WebGL packed-alpha）
+ *
+ * 素材 frame-waiting.mp4 / frame-blink.mp4 为「打包 alpha」编码：左半幅是 RGB，
+ * 右半幅的 R 通道是 alpha。下面两个 shader 就是解包 + 直通的一对（
+ * 与 agent_notes/record_frame_anim.py 在真浏览器里验证过的播放器数学一致，不许改）。
+ *
+ * 几何：canvas 绝对定位盖住游戏页外框组件（#outer-frame）同一矩形，
+ * 视频按 contain 适配（信箱式居中），pointer-events:none，
+ * z 序在外框之上（z-index 1000）、发送按钮之下（1001）。
+ *
+ * 对外接口：window.FrameAnim.startWaiting() / stopWaiting()
+ * 眨眼：空闲（无 waiting）时每 25–50 秒随机播一遍；页面隐藏不播。
+ * WebGL 不可用 / 素材缺失 → 静默跳过，绝不抛错挡页。
+ */
+(() => {
+  'use strict';
+
+  const ASSET = {
+    waiting: 'assets/frame-waiting.mp4',
+    blink: 'assets/frame-blink.mp4'
+  };
+  // 以下两行 shader 为已实测版本，逐字照用
+  const VERT = 'attribute vec2 p;varying vec2 v;void main(){v=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}';
+  const FRAG = 'precision mediump float;varying vec2 v;uniform sampler2D t;void main(){vec3 c=texture2D(t,vec2(v.x*0.5,v.y)).rgb;float a=texture2D(t,vec2(0.5+v.x*0.5,v.y)).r;gl_FragColor=vec4(c,a);}';
+
+  const BLINK_MIN = 25000;
+  const BLINK_MAX = 50000;
+
+  const S = {
+    canvas: null,
+    gl: null,
+    program: null,
+    tex: null,
+    videos: {},        // name -> HTMLVideoElement
+    broken: {},        // name -> true（素材加载失败）
+    mode: 'idle',      // idle | waiting | blink
+    raf: 0,
+    blinkTimer: 0,
+    failed: false,
+    booted: false
+  };
+
+  function isHidden() {
+    return !!document.hidden;
+  }
+
+  // ── GL 初始化（失败即静默降级） ────────────────────────────────
+  function compile(gl, type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(sh);
+      gl.deleteShader(sh);
+      throw new Error('shader: ' + log);
+    }
+    return sh;
+  }
+
+  function initGL() {
+    const screen = document.getElementById('screen');
+    if (!screen) return false;
+    const canvas = document.createElement('canvas');
+    canvas.id = 'frame-anim';
+    canvas.setAttribute('aria-hidden', 'true');
+    Object.assign(canvas.style, {
+      position: 'absolute',
+      left: '0',
+      top: '0',
+      width: '100%',
+      height: '100%',
+      pointerEvents: 'none',
+      zIndex: '1000',      // 外框(1000)之上、发送按钮(1001)之下
+      display: 'none'
+    });
+    screen.append(canvas);
+
+    const opts = { alpha: true, premultipliedAlpha: false, antialias: false, depth: false, stencil: false };
+    const gl = canvas.getContext('webgl', opts) || canvas.getContext('experimental-webgl', opts);
+    if (!gl) { canvas.remove(); return false; }
+
+    const vs = compile(gl, gl.VERTEX_SHADER, VERT);
+    const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
+    const program = gl.createProgram();
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error('link: ' + gl.getProgramInfoLog(program));
+    }
+    gl.useProgram(program);
+
+    // 全屏四边形（两三角形）
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(program, 'p');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.uniform1i(gl.getUniformLocation(program, 't'), 0);
+
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    S.canvas = canvas;
+    S.gl = gl;
+    S.program = program;
+    S.tex = tex;
+    return true;
+  }
+
+  // ── 视频素材 ──────────────────────────────────────────────────
+  function ensureVideo(name) {
+    if (S.videos[name]) return S.videos[name];
+    if (S.broken[name]) return null;
+    const video = document.createElement('video');
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+    video.loop = false;
+    video.preload = 'auto';
+    video.setAttribute('muted', '');
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.setAttribute('aria-hidden', 'true');
+    video.style.display = 'none';
+    video.addEventListener('error', () => {
+      // 素材缺失 / 编码不支持：标记坏掉，静默跳过
+      S.broken[name] = true;
+      if (S.mode === name) stop();
+    });
+    video.src = ASSET[name];
+    document.body.append(video);
+    S.videos[name] = video;
+    return video;
+  }
+
+  // canvas 与 #outer-frame 同一矩形；无有效 frame 时完整回退到 stage。
+  function layoutCanvas() {
+    const canvas = S.canvas;
+    const screen = document.getElementById('screen');
+    if (!canvas || !screen) return;
+    const base = screen.getBoundingClientRect();
+    const frame = document.getElementById('outer-frame');
+    const candidate = frame ? frame.getBoundingClientRect() : null;
+    const box = candidate && candidate.width > 0 && candidate.height > 0 ? candidate : base;
+    const w = Math.max(1, Math.round(box.width));
+    const h = Math.max(1, Math.round(box.height));
+    canvas.style.left = Math.round(box.left - base.left) + 'px';
+    canvas.style.top = Math.round(box.top - base.top) + 'px';
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+  }
+
+  // 每帧：上传视频帧到纹理 → 按 contain 设视口 → 画全屏四边形
+  function draw(video) {
+    const gl = S.gl;
+    if (!gl || !video) return;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    layoutCanvas();
+    const cw = S.canvas.width;
+    const ch = S.canvas.height;
+    const vw = video.videoWidth / 2;
+    const vh = video.videoHeight;
+    const scale = Math.min(cw / vw, ch / vh);           // contain：等比，不拉伸
+    const dw = Math.max(1, Math.round(vw * scale));
+    const dh = Math.max(1, Math.round(vh * scale));
+    const dx = Math.round((cw - dw) / 2);
+    const dy = Math.round((ch - dh) / 2);
+
+    gl.viewport(0, 0, cw, ch);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.viewport(dx, dy, dw, dh);
+    gl.bindTexture(gl.TEXTURE_2D, S.tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); // 视频纹理默认首行在下，不翻转则画面上下颠倒
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    } catch (err) {
+      return; // 视频尚未可作纹理源
+    }
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (S.canvas.style.display === 'none') S.canvas.style.display = 'block';
+  }
+
+  function tick() {
+    S.raf = 0;
+    const name = S.mode;
+    if (name !== 'waiting' && name !== 'blink') return;
+    const video = S.videos[name];
+    if (video) draw(video);
+    S.raf = window.requestAnimationFrame(tick);
+  }
+
+  function startLoop(name) {
+    if (S.raf) window.cancelAnimationFrame(S.raf);
+    S.raf = window.requestAnimationFrame(tick);
+  }
+
+  function stopLoop() {
+    if (S.raf) window.cancelAnimationFrame(S.raf);
+    S.raf = 0;
+    const gl = S.gl;
+    if (gl) {
+      gl.viewport(0, 0, S.canvas.width, S.canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+  }
+
+  function play(name) {
+    if (!S.booted) boot();
+    if (!S.gl) return;
+    const video = ensureVideo(name);
+    if (!video || S.broken[name]) return;
+    S.mode = name;
+    layoutCanvas();
+    video.loop = (name === 'waiting'); // 等待片 8 秒必须循环：真回合等待以分钟计，播一遍就冻住等于没有动画（2026-11-27 线上验收实测）
+    try { video.currentTime = 0; } catch (err) { /* 元数据未到，忽略 */ }
+    const promise = video.play();
+    if (promise && typeof promise.catch === 'function') promise.catch(() => {});
+    startLoop(name);
+  }
+
+  function stop() {
+    const name = S.mode;
+    S.mode = 'idle';
+    stopLoop();
+    if (S.canvas) S.canvas.style.display = 'none';
+    const video = S.videos[name];
+    if (video) {
+      try { video.pause(); } catch (err) { /* 忽略 */ }
+    }
+  }
+
+  // ── 眨眼：空闲时随机 25–50 秒播一遍，页面隐藏不播 ──────────────
+  function scheduleBlink() {
+    if (S.blinkTimer) window.clearTimeout(S.blinkTimer);
+    const delay = BLINK_MIN + Math.random() * (BLINK_MAX - BLINK_MIN);
+    S.blinkTimer = window.setTimeout(() => {
+      S.blinkTimer = 0;
+      if (S.failed || isHidden() || S.mode === 'waiting' || S.broken.blink) {
+        scheduleBlink();
+        return;
+      }
+      const video = ensureVideo('blink');
+      if (!video) { scheduleBlink(); return; }
+      const once = () => {
+        video.removeEventListener('ended', once);
+        if (S.mode === 'blink') stop();
+        scheduleBlink();
+      };
+      video.loop = false;
+      video.addEventListener('ended', once);
+      play('blink');
+      // 兜底：视频 ended 不触发（后台标签页）时按素材时长收尾
+      const ms = (video.duration && isFinite(video.duration) ? video.duration * 1000 : 1200) + 400;
+      window.setTimeout(() => {
+        if (S.mode === 'blink') { stop(); }
+      }, ms);
+    }, delay);
+  }
+
+  function boot() {
+    if (S.booted) return;
+    S.booted = true;
+    try {
+      if (!initGL()) { S.failed = true; return; }
+    } catch (err) {
+      S.failed = true;
+      if (S.canvas) S.canvas.remove();
+      return;
+    }
+    layoutCanvas();
+    const observed = document.getElementById('outer-frame') || document.getElementById('screen');
+    if (observed && typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(layoutCanvas).observe(observed);
+    }
+    ensureVideo('waiting');
+    ensureVideo('blink');
+    window.addEventListener('resize', layoutCanvas);
+    document.addEventListener('visibilitychange', () => {
+      if (isHidden()) {
+        // 页面隐藏：停掉动画，回来再重新排眨眼
+        if (S.mode !== 'idle') stop();
+        if (S.blinkTimer) { window.clearTimeout(S.blinkTimer); S.blinkTimer = 0; }
+      } else if (!S.blinkTimer && !S.failed) {
+        scheduleBlink();
+      }
+    });
+    scheduleBlink();
+  }
+
+  // ── 对外接口 ─────────────────────────────────────────────────
+  window.FrameAnim = {
+    startWaiting() {
+      try {
+        if (!S.booted) boot();
+        if (S.failed) return;
+        play('waiting');
+      } catch (err) { /* 静默降级 */ }
+    },
+    stopWaiting() {
+      try {
+        if (S.mode === 'waiting') stop();
+      } catch (err) { /* 静默降级 */ }
+    },
+    // 诊断用（不参与渲染逻辑）
+    get state() {
+      return { booted: S.booted, failed: S.failed, mode: S.mode };
+    }
+  };
+
+  // DOM 就绪后预热（视频 preload + GL 上下文），失败一律静默
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => { try { boot(); } catch (err) {} });
+  } else {
+    try { boot(); } catch (err) {}
+  }
+})();

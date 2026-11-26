@@ -1,0 +1,96 @@
+{
+  "locations": {
+    "hall": {
+      "display_name": "大厅",
+      "visited": true,
+      "map_position": [
+        0,
+        0
+      ],
+      "blurb": "大厅的吊灯轻轻摇晃，门外传来一阵风声。"
+    },
+    "guest": {
+      "display_name": "客房",
+      "visited": false,
+      "map_position": [
+        1,
+        0
+      ],
+      "blurb": "客房里铺着整齐的床单，窗边留着一只空茶杯。"
+    },
+    "study": {
+      "display_name": "书房",
+      "visited": false,
+      "map_position": [
+        2,
+        0
+      ],
+      "blurb": "书房的桌上摊着一本旧书，字迹已经模糊。"
+    },
+    "corridor": {
+      "display_name": "走廊",
+      "visited": true,
+      "map_position": [
+        0,
+        1
+      ],
+      "blurb": "走廊深处响起木板的轻响，壁灯仍然亮着。"
+    },
+    "kitchen": {
+      "display_name": "厨房",
+      "visited": false,
+      "map_position": [
+        1,
+        1
+      ],
+      "blurb": "厨房的炉火早已熄灭，空气里还有淡淡的香料味。"
+    },
+    "bedroom": {
+      "display_name": "卧室",
+      "visited": false,
+      "map_position": [
+        2,
+        1
+      ],
+      "blurb": "卧室的窗帘半掩着，一封没有署名的信放在枕边。"
+    }
+  },
+  "edges": [
+    {
+      "from": "hall",
+      "to": "guest",
+      "locked": false
+    },
+    {
+      "from": "hall",
+      "to": "corridor",
+      "locked": false
+    },
+    {
+      "from": "guest",
+      "to": "study",
+      "locked": false
+    },
+    {
+      "from": "guest",
+      "to": "kitchen",
+      "locked": false
+    },
+    {
+      "from": "corridor",
+      "to": "kitchen",
+      "locked": false
+    },
+    {
+      "from": "kitchen",
+      "to": "bedroom",
+      "locked": false
+    },
+    {
+      "from": "study",
+      "to": "bedroom",
+      "locked": true
+    }
+  ],
+  "current_location": "hall"
+}

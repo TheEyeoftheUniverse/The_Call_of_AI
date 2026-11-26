@@ -1,0 +1,245 @@
+/*
+ * 三页拼装样式（主页 home / 设置弹窗 settings overlay / 个人信息页 profile）。
+ * 只新增，不改既有游戏页样式；stage 仍是 9:16 锁定（见 styles.css）。
+ * 所有几何都由 pages.js 按 spec 百分比写成内联样式，这里只负责视图显隐、层序、
+ * 字体与文字渲染、交互态。素材一律等比（contain / cover），无任何非等比拉伸。
+ */
+
+/* ---------------------------------------------------------------- 视图显隐 */
+#view-home,
+#view-profile {
+  position: absolute;
+  inset: 0;
+  z-index: 2000;
+  display: none;
+  overflow: hidden;
+  background-color: #12100c;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+#screen[data-view="home"] #view-home,
+#screen[data-view="profile"] #view-profile {
+  display: block;
+}
+/* 主页 / 个人信息页为整页覆盖：隐藏直接挂在 stage 下的游戏页元素（弹窗层保留） */
+#screen[data-view="home"] > *:not(#view-home):not(#view-profile):not(#pv-modal-layer),
+#screen[data-view="profile"] > *:not(#view-home):not(#view-profile):not(#pv-modal-layer) {
+  display: none;
+}
+.pv-text,.pv-dialog-btn-label,.pv-more-label,.pv-cell-label,.pv-cell-value { user-select: none; }
+#pv-modal-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3000;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------- 图层通用 */
+.pv-layer {
+  position: absolute;
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+/* 满屏底图（home_bg / user_base_yellow / settings_base_calibrated）：等比 cover 铺满，不留缝 */
+.pv-layer.pv-cover {
+  background-size: cover;
+}
+/* 暗色底框（panel_*）：九宫格边框渲染。spec 的框是方形化过的，素材原生比例不同；
+   用 border-image 让边框像素等比缩放、仅内部均匀纸纹随框伸展 —— 仍然没有任何非等比拉伸。 */
+.pv-layer.pv-panel {
+  background: none;
+  box-sizing: border-box;
+}
+.pv-layer.pv-shadow {
+  filter: drop-shadow(0 6px 10px rgba(18, 10, 4, 0.55));
+}
+.pv-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  color: inherit;
+  transition: filter 120ms ease;
+}
+.pv-btn:active {
+  filter: brightness(1.06);
+}
+.pv-btn:focus-visible {
+  outline: 2px solid #e9c677;
+  outline-offset: 2px;
+}
+.pv-group {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pv-group > * {
+  pointer-events: none;
+}
+.pv-group .pv-btn {
+  pointer-events: auto;
+}
+/* 继续游戏：演示态无存档 → 整体降透明禁用（spec 注记） */
+.pv-group.is-disabled {
+  opacity: 0.42;
+}
+.pv-group.is-disabled .pv-btn {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------------- 文本 */
+.pv-text {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  pointer-events: none;
+  overflow: hidden;
+}
+.pv-text--wrap {
+  display: block;
+  line-height: 1.6;
+  white-space: normal;
+  overflow: visible;
+}
+
+/* --------------------------------------------------------------- 主页视频 */
+.pv-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------- 弹窗与蒙层 */
+.pv-modal {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+.pv-modal.is-open {
+  display: block;
+  pointer-events: auto;
+}
+.pv-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: rgba(10, 7, 4, 0.62);
+}
+/* 开关按钮本体：toggle_on / toggle_off 原位切换 */
+.pv-toggle {
+  background-size: contain;
+}
+/* 通用弹窗正文 */
+.pv-dialog-body {
+  position: absolute;
+  color: #2B1D12;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 3.2cqw;
+  line-height: 1.85;
+  letter-spacing: 0.04em;
+  text-align: left;
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+.pv-dialog-body p {
+  margin: 0 0 0.6em;
+}
+.pv-dialog-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pv-dialog-btn-label {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 3cqw;
+  letter-spacing: 0.08em;
+  color: #2B1D12;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------- 个人信息页 */
+.pv-portrait {
+  /* 相框镂空下方暂无立绘：留空层，框体本身完整 */
+  background-color: transparent;
+}
+.pv-tab-glow {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.pv-tab-glow.is-active {
+  opacity: 1;
+}
+.pv-cell {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1em;
+  text-align: center;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  pointer-events: none;
+  overflow: hidden;
+}
+.pv-cell-label {
+  font-size: 2.6cqw;
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  color: #D8BE94;
+}
+.pv-cell-value {
+  font-size: 3.2cqw;
+  line-height: 1.1;
+  letter-spacing: 0.06em;
+  color: #EBD5AC;
+}
+.pv-large-inner {
+  position: absolute;
+  color: #D8BE94;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 3cqw;
+  line-height: 1.85;
+  letter-spacing: 0.05em;
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+.pv-large-inner p {
+  margin: 0 0 0.6em;
+}
+.pv-btn-more {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+.pv-more-label {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 2.5cqw;
+  letter-spacing: 0.08em;
+  color: #D8BE94;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* 滚动条：暗色羊皮纸风格细条 */
+.pv-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(216, 190, 148, 0.55) transparent;
+}
+.pv-scroll::-webkit-scrollbar {
+  width: 0.5cqw;
+}
+.pv-scroll::-webkit-scrollbar-thumb {
+  background: rgba(216, 190, 148, 0.55);
+  border-radius: 999px;
+}

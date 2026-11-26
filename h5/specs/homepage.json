@@ -1,0 +1,312 @@
+{
+  "canvas": {
+    "width": 1536,
+    "height": 2736,
+    "aspectRatio": "9:16"
+  },
+  "background": {
+    "x": 0,
+    "y": 0,
+    "w": 1536,
+    "h": 2736,
+    "leftPct": 0.0,
+    "topPct": 0.0,
+    "widthPct": 100.0,
+    "heightPct": 100.0,
+    "asset": "assets/bg/home_bg.png",
+    "zIndex": 0,
+    "note": "已包含标题 AI的呼唤 与暗黑羊皮纸场景背景"
+  },
+  "primaryButton": {
+    "id": "start_game",
+    "frame": {
+      "x": 122,
+      "y": 864,
+      "w": 1292,
+      "h": 282,
+      "leftPct": 7.943,
+      "topPct": 31.579,
+      "widthPct": 84.115,
+      "heightPct": 10.307,
+      "asset": "assets/frames/btn_start_blank.png",
+      "zIndex": 1
+    },
+    "icon": {
+      "x": 476,
+      "y": 944,
+      "w": 120,
+      "h": 125,
+      "leftPct": 30.99,
+      "topPct": 34.503,
+      "widthPct": 7.812,
+      "heightPct": 4.569,
+      "asset": "assets/icons/icon_play.png",
+      "zIndex": 2
+    },
+    "titleSlot": {
+      "x": 670,
+      "y": 922,
+      "w": 505,
+      "h": 100,
+      "leftPct": 43.62,
+      "topPct": 33.699,
+      "widthPct": 32.878,
+      "heightPct": 3.655,
+      "defaultText": "开始游戏",
+      "align": "center"
+    },
+    "subtitleSlot": {
+      "x": 780,
+      "y": 1025,
+      "w": 285,
+      "h": 47,
+      "leftPct": 50.781,
+      "topPct": 37.463,
+      "widthPct": 18.555,
+      "heightPct": 1.718,
+      "defaultText": "ACT 1",
+      "align": "center"
+    }
+  },
+  "secondaryButton": {
+    "id": "continue_game",
+    "frame": {
+      "x": 308,
+      "y": 1244,
+      "w": 922,
+      "h": 144,
+      "leftPct": 20.052,
+      "topPct": 45.468,
+      "widthPct": 60.026,
+      "heightPct": 5.263,
+      "asset": "assets/frames/btn_continue_blank.png",
+      "zIndex": 1
+    },
+    "icon": {
+      "x": 505,
+      "y": 1264,
+      "w": 128,
+      "h": 104,
+      "leftPct": 32.878,
+      "topPct": 46.199,
+      "widthPct": 8.333,
+      "heightPct": 3.801,
+      "asset": "assets/icons/icon_continue_clock.png",
+      "zIndex": 2
+    },
+    "titleSlot": {
+      "x": 665,
+      "y": 1272,
+      "w": 375,
+      "h": 84,
+      "leftPct": 43.294,
+      "topPct": 46.491,
+      "widthPct": 24.414,
+      "heightPct": 3.07,
+      "defaultText": "继续游戏",
+      "align": "center"
+    }
+  },
+  "menuButtons": [
+    {
+      "id": "character_card",
+      "label": "角色卡",
+      "frame": {
+        "x": 142,
+        "y": 1496,
+        "w": 382,
+        "h": 188,
+        "leftPct": 9.245,
+        "topPct": 54.678,
+        "widthPct": 24.87,
+        "heightPct": 6.871,
+        "asset": "assets/frames/btn_small_blank.png",
+        "zIndex": 1
+      },
+      "icon": {
+        "x": 212,
+        "y": 1524,
+        "w": 112,
+        "h": 132,
+        "leftPct": 13.802,
+        "topPct": 55.702,
+        "widthPct": 7.292,
+        "heightPct": 4.825,
+        "asset": "assets/icons/icon_character_card.png",
+        "zIndex": 2
+      },
+      "labelSlot": {
+        "x": 320,
+        "y": 1550,
+        "w": 184,
+        "h": 80,
+        "leftPct": 20.833,
+        "topPct": 56.652,
+        "widthPct": 11.979,
+        "heightPct": 2.924,
+        "defaultText": "角色卡",
+        "align": "center"
+      }
+    },
+    {
+      "id": "mods",
+      "label": "模组",
+      "frame": {
+        "x": 576,
+        "y": 1496,
+        "w": 382,
+        "h": 188,
+        "leftPct": 37.5,
+        "topPct": 54.678,
+        "widthPct": 24.87,
+        "heightPct": 6.871,
+        "asset": "assets/frames/btn_small_blank.png",
+        "zIndex": 1
+      },
+      "icon": {
+        "x": 640,
+        "y": 1527,
+        "w": 108,
+        "h": 126,
+        "leftPct": 41.667,
+        "topPct": 55.811,
+        "widthPct": 7.031,
+        "heightPct": 4.605,
+        "asset": "assets/icons/icon_mod_puzzle.png",
+        "zIndex": 2
+      },
+      "labelSlot": {
+        "x": 754,
+        "y": 1550,
+        "w": 184,
+        "h": 80,
+        "leftPct": 49.089,
+        "topPct": 56.652,
+        "widthPct": 11.979,
+        "heightPct": 2.924,
+        "defaultText": "模组",
+        "align": "center"
+      }
+    },
+    {
+      "id": "review",
+      "label": "回顾",
+      "frame": {
+        "x": 1012,
+        "y": 1496,
+        "w": 382,
+        "h": 188,
+        "leftPct": 65.885,
+        "topPct": 54.678,
+        "widthPct": 24.87,
+        "heightPct": 6.871,
+        "asset": "assets/frames/btn_small_blank.png",
+        "zIndex": 1
+      },
+      "icon": {
+        "x": 1068,
+        "y": 1527,
+        "w": 116,
+        "h": 126,
+        "leftPct": 69.531,
+        "topPct": 55.811,
+        "widthPct": 7.552,
+        "heightPct": 4.605,
+        "asset": "assets/icons/icon_review_scroll.png",
+        "zIndex": 2
+      },
+      "labelSlot": {
+        "x": 1190,
+        "y": 1550,
+        "w": 184,
+        "h": 80,
+        "leftPct": 77.474,
+        "topPct": 56.652,
+        "widthPct": 11.979,
+        "heightPct": 2.924,
+        "defaultText": "回顾",
+        "align": "center"
+      }
+    },
+    {
+      "id": "settings",
+      "label": "设置",
+      "frame": {
+        "x": 316,
+        "y": 1742,
+        "w": 382,
+        "h": 188,
+        "leftPct": 20.573,
+        "topPct": 63.67,
+        "widthPct": 24.87,
+        "heightPct": 6.871,
+        "asset": "assets/frames/btn_small_blank.png",
+        "zIndex": 1
+      },
+      "icon": {
+        "x": 394,
+        "y": 1774,
+        "w": 103,
+        "h": 124,
+        "leftPct": 25.651,
+        "topPct": 64.839,
+        "widthPct": 6.706,
+        "heightPct": 4.532,
+        "asset": "assets/icons/icon_settings_gear.png",
+        "zIndex": 2
+      },
+      "labelSlot": {
+        "x": 494,
+        "y": 1796,
+        "w": 184,
+        "h": 80,
+        "leftPct": 32.161,
+        "topPct": 65.643,
+        "widthPct": 11.979,
+        "heightPct": 2.924,
+        "defaultText": "设置",
+        "align": "center"
+      }
+    },
+    {
+      "id": "credits",
+      "label": "制作人员",
+      "frame": {
+        "x": 798,
+        "y": 1742,
+        "w": 382,
+        "h": 188,
+        "leftPct": 51.953,
+        "topPct": 63.67,
+        "widthPct": 24.87,
+        "heightPct": 6.871,
+        "asset": "assets/frames/btn_small_blank.png",
+        "zIndex": 1
+      },
+      "icon": {
+        "x": 878,
+        "y": 1770,
+        "w": 76,
+        "h": 132,
+        "leftPct": 57.161,
+        "topPct": 64.693,
+        "widthPct": 4.948,
+        "heightPct": 4.825,
+        "asset": "assets/icons/icon_credits_inkwell.png",
+        "zIndex": 2
+      },
+      "labelSlot": {
+        "x": 976,
+        "y": 1796,
+        "w": 184,
+        "h": 80,
+        "leftPct": 63.542,
+        "topPct": 65.643,
+        "widthPct": 11.979,
+        "heightPct": 2.924,
+        "defaultText": "制作人员",
+        "align": "center"
+      }
+    }
+  ]
+}

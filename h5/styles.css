@@ -1,0 +1,28 @@
+
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#100e0c;color:#e1cc9f}body{display:flex;justify-content:center;font-family:'Noto Serif SC','Songti SC','SimSun',serif}#screen{position:relative;width:min(100vw,560px);aspect-ratio:1584/2816;overflow:hidden;isolation:isolate;container-type:inline-size;background:#100e0c;cursor:default}#screen *{cursor:default}.component{position:absolute;background-size:contain;background-position:center;background-repeat:no-repeat}.backdrop{inset:0;width:100%;height:100%;background-size:cover;filter:brightness(.62)}button,input{font:inherit}button{cursor:pointer;color:inherit;border:0;background-color:transparent;padding:0}button:focus-visible,input:focus-visible{outline:2px solid #e9c677;outline-offset:2px}.pv-btn,[role="button"]{cursor:pointer}button:disabled,button[aria-disabled="true"],.pv-group.is-disabled .pv-btn{cursor:not-allowed}input:not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]),textarea,[contenteditable="true"],.prose,.pv-dialog-body,.pv-large-inner{cursor:text}.page-frame{pointer-events:none}.map-container{overflow:hidden;touch-action:none}.map{overflow:hidden;touch-action:none}.header-icon{object-fit:contain;filter:brightness(.25) drop-shadow(0 1px 2px #000)}.header-icon img{width:100%;height:100%;object-fit:contain}.map{isolation:isolate}.map::after{content:none}.map::before{content:'';position:absolute;inset:0;background:#39220d22;clip-path:polygon(3% 23%,97% 23%,98% 96%,3% 96%);pointer-events:none}.map-world{position:absolute;left:0;top:0;background-image:var(--map-texture);background-repeat:repeat;background-position:top left;transform-origin:top left;touch-action:none}.decoration{pointer-events:none;z-index:2}.selection-indicator{pointer-events:none;filter:drop-shadow(0 0 5px #f4ca69) drop-shadow(0 0 10px #dba63b)}.routes{overflow:visible;pointer-events:none;z-index:1}.node{z-index:3;display:grid;place-items:center;filter:drop-shadow(0 1px 2px #17110a)}.node svg{width:48%;height:48%;fill:none;stroke:#eddbad;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.node[data-type=current] svg{width:33%;height:33%}.nameplate{z-index:5;display:flex;align-items:center;justify-content:center;color:#392819;font-size:3.3cqw;line-height:1;font-weight:bold;letter-spacing:.2em;user-select:none}.story{overflow:hidden}.label{display:flex;align-items:center;justify-content:center;color:#332314;font-weight:bold}.prose{font-size:3.15cqw;line-height:1.95;letter-spacing:.07em;text-shadow:0 1px 2px #000;overflow:auto;scrollbar-width:thin}.prose p{margin:0 0 1em}.input{border:0;min-width:0;padding:0 .4em;color:#ead7af;caret-color:#e4bb69;background:transparent;font-size:3cqw}.input::placeholder{color:#c3ad85;opacity:.7}.error{padding:2rem}noscript{position:absolute;padding:2rem}
+.content-background {pointer-events:none}
+#story-label,#story-copy {z-index:1}
+#story-label {line-height:1}
+.label,.node,.send {user-select:none}
+
+html,body{width:100%;height:100%;overflow:hidden;background:#090807}
+body{align-items:center;justify-content:center}
+#screen.stage{width:min(100vw,56.25vh);width:min(100vw,56.25dvh);aspect-ratio:9/16;flex:none}
+.node{font-size:1.6cqw;color:#f3e0b6;text-shadow:0 1px 2px #000;line-height:1.1}
+.node:disabled{cursor:default;opacity:1}
+.node.unreachable{opacity:.68;cursor:not-allowed}
+.node:focus-visible{outline-offset:0}
+#story-copy{overscroll-behavior:contain;overflow-wrap:anywhere}
+#story-copy .player{color:#f0d18c}
+#routes .locked{stroke:#8b5745;opacity:.8}
+.header-logo{pointer-events:none}
+
+/* 光标白名单修正（2026-11-26 本机验收补）：#screen * 的特异性为 (0,1,0,0)，
+   此前 button/.pv-btn/.prose 等低特异性规则全被压死，此处以 #screen 前缀重申。 */
+#screen button, #screen .pv-btn, #screen [role="button"] { cursor: pointer; }
+#screen button:disabled, #screen button[aria-disabled="true"], #screen .pv-group.is-disabled .pv-btn { cursor: not-allowed; }
+#screen .node:disabled { cursor: default; }
+#screen .node.unreachable { cursor: not-allowed; }
+#screen input:not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]),
+#screen textarea, #screen [contenteditable="true"],
+#screen .prose, #screen .pv-dialog-body, #screen .pv-large-inner { cursor: text; }
