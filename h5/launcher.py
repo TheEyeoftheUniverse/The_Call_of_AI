@@ -58,9 +58,11 @@ os.environ["NO_PROXY"] = "localhost,127.0.0.1,::1"
 
 # agent_notes/wiring/launcher.py → 上三级 = 目标工作区根
 WIRING_DIR = os.path.dirname(os.path.abspath(__file__))
-WS_ROOT = os.path.dirname(os.path.dirname(WIRING_DIR))
-ENGINE_ROOT = os.path.join(WS_ROOT, "The-Call-of-AI")
-H5_ROOT = os.path.join(WS_ROOT, "files", "h5-page")
+# 仓库布局：<repo>/h5/launcher.py，引擎就在上一级，前端静态文件就在本目录。
+ENGINE_ROOT = os.environ.get("TCOAI_ENGINE_ROOT") or os.path.dirname(WIRING_DIR)
+H5_ROOT = os.environ.get("TCOAI_H5_ROOT") or WIRING_DIR
+# 回合模式由服务端决定（前端不传 merge_mode）：1 = 一层 UnifiedAI，0 = 三层。
+MERGE_MODE = (os.environ.get("TCOAI_MERGE_MODE") or "1").strip() not in ("0", "false", "no")
 
 SECRETS_PATH = os.path.expanduser("~/workspace/.secrets/magpie-caller.env")
 PACKAGE_NAME = "tcoai"
@@ -191,22 +193,35 @@ def _exchange_code(code: str, redirect_uri: str) -> str:
     return access_token
 
 
-def _inject_custom_api(body: bytes, session_key: str) -> bytes:
-    """按会话注入 custom_api（玩家自己的魔粒）。
-
-    - token 表无当前会话 token → 原样返回；
-    - 请求体不是 JSON / 解析失败 / 不是 dict → 原样返回，绝不报错；
-    - 已带 custom_api → 原样返回（尊重请求自带配置）。
-    """
-    access_token = _token_for(session_key)
-    if not access_token:
-        return body
+def _inject_merge_mode(body: bytes) -> bytes:
+    """强制写入服务端选定的回合模式，忽略前端自带值。"""
     try:
         payload = json.loads(body.decode("utf-8"))
     except Exception:
         return body
-    if not isinstance(payload, dict) or payload.get("custom_api"):
+    if not isinstance(payload, dict):
         return body
+    payload["merge_mode"] = MERGE_MODE
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+def _inject_custom_api(body: bytes, session_key: str) -> bytes:
+    """按会话注入 custom_api（玩家自己的魔粒）。
+
+    - 请求自带的 custom_api 一律丢弃；当前会话有 OAuth 令牌时注入服务端持有的那份；
+    - 请求体不是 JSON / 解析失败 / 不是 dict → 原样返回。
+    """
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except Exception:
+        return body
+    if not isinstance(payload, dict):
+        return body
+    # 前端自带的 custom_api 一律丢弃：否则任何人都能让服务端替他请求任意地址
+    payload.pop("custom_api", None)
+    access_token = _token_for(session_key)
+    if not access_token:
+        return json.dumps(payload, ensure_ascii=False).encode("utf-8")
     payload["custom_api"] = {
         "oauth": {
             "base_url": OAUTH_INJECT_BASE_URL,
@@ -214,6 +229,74 @@ def _inject_custom_api(body: bytes, session_key: str) -> bytes:
             "model": OAUTH_INJECT_MODEL,
         }
     }
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+# ── 主办方网关模式的体验额度（玩家用魔搭登录走自己额度时不受限）──────────
+# 每人每天局数按 cookie 与 IP 各记一份（任一用完即拦）；全站每日总局数是真正的成本上限。
+# cookie / IP 都能被刻意绕过，所以必须同时设 TCOAI_DAILY_GAME_CAP。
+GATEWAY_LIMITS = (os.environ.get("TCOAI_GATEWAY_LIMITS") or "1").strip() not in ("0", "false", "no")
+DAILY_GAMES_PER_PLAYER = int(os.environ.get("TCOAI_DAILY_GAMES_PER_PLAYER") or 1)
+DAILY_GAME_CAP = int(os.environ.get("TCOAI_DAILY_GAME_CAP") or 0)  # 0 = 不设全站上限
+ROUND_LIMIT = int(os.environ.get("TCOAI_ROUND_LIMIT") or 20)
+QUOTA_FILE = os.environ.get("TCOAI_QUOTA_FILE") or os.path.join(ENGINE_ROOT, "data", "gateway_quota.json")
+_quota_lock = threading.Lock()
+
+
+def _today() -> str:
+    # 按北京时间切日
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600))
+
+
+def _load_quota() -> dict:
+    try:
+        with open(QUOTA_FILE, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        data = {}
+    if data.get("date") != _today():
+        data = {"date": _today(), "total": 0, "players": {}}
+    return data
+
+
+def _save_quota(data: dict) -> None:
+    os.makedirs(os.path.dirname(QUOTA_FILE), exist_ok=True)
+    tmp = QUOTA_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False)
+    os.replace(tmp, QUOTA_FILE)
+
+
+def _quota_block_reason(keys: list) -> str:
+    with _quota_lock:
+        data = _load_quota()
+    if DAILY_GAME_CAP and data["total"] >= DAILY_GAME_CAP:
+        return "今天的免费体验名额已经发完了，明天再来吧；也可以登录魔搭账号，用你自己的额度继续玩，不限次数。"
+    if any(data["players"].get(k, 0) >= DAILY_GAMES_PER_PLAYER for k in keys):
+        return f"免费体验每人每天 {DAILY_GAMES_PER_PLAYER} 局，你今天的次数已经用完了；登录魔搭账号后可用你自己的额度继续玩，不限次数。"
+    return ""
+
+
+def _quota_record(keys: list) -> None:
+    with _quota_lock:
+        data = _load_quota()
+        data["total"] += 1
+        for k in keys:
+            data["players"][k] = data["players"].get(k, 0) + 1
+        _save_quota(data)
+
+
+def _apply_round_limit(body: bytes, limited: bool) -> bytes:
+    """网关模式写入 round_limit；自带额度的玩家删掉它（前端自带的值一律不采信）。"""
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except Exception:
+        return body
+    if not isinstance(payload, dict):
+        return body
+    payload.pop("round_limit", None)
+    if limited:
+        payload["round_limit"] = ROUND_LIMIT
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
@@ -272,20 +355,27 @@ def build_config(secrets: dict) -> dict:
       narrative_ai_provider / narrative_ai_provider_fallbacks
     （story_ai 复用 narrative_ai_provider，无独立键。）
     """
+    providers = {
+        DEV_PROVIDER_ID: {
+            "base_url": secrets["base_url"],
+            "api_key": secrets["api_key"],
+            "model": DEV_MODEL,
+        }
+    }
+    fallbacks = [DEV_PROVIDER_ID]
+    # 同一网关的备用模型组（如 Magpie 的另一路由组）：主组报错时切过去
+    fallback_model = os.environ.get("PROVIDER_FALLBACK_MODEL")
+    if fallback_model:
+        providers["fallback"] = {**providers[DEV_PROVIDER_ID], "model": fallback_model}
+        fallbacks = ["fallback"]
     return {
-        "providers": {
-            DEV_PROVIDER_ID: {
-                "base_url": secrets["base_url"],
-                "api_key": secrets["api_key"],
-                "model": DEV_MODEL,
-            }
-        },
+        "providers": providers,
         "rule_ai_provider": DEV_PROVIDER_ID,
-        "rule_ai_provider_fallbacks": [DEV_PROVIDER_ID],
+        "rule_ai_provider_fallbacks": fallbacks,
         "rhythm_ai_provider": DEV_PROVIDER_ID,
-        "rhythm_ai_provider_fallbacks": [DEV_PROVIDER_ID],
+        "rhythm_ai_provider_fallbacks": fallbacks,
         "narrative_ai_provider": DEV_PROVIDER_ID,
-        "narrative_ai_provider_fallbacks": [DEV_PROVIDER_ID],
+        "narrative_ai_provider_fallbacks": fallbacks,
         "module_name": ENGINE_MODULE_NAME,
         "webui_port": ENGINE_PORT,
     }
@@ -519,11 +609,28 @@ class FrontendHandler(BaseHTTPRequestHandler):
         split = urlsplit(self.path)
         if (
             self.command == "POST"
-            and split.path in ("/trpg/api/start", "/trpg/api/action")
+            and split.path in ("/trpg/api/start", "/trpg/api/action", "/trpg/api/retry")
             and body
         ):
             session_key = self._cookie_value(COOKIE_NAME)
             body = _inject_custom_api(body, session_key)
+        if (
+            self.command == "POST"
+            and split.path in ("/trpg/api/action", "/trpg/api/retry")
+            and body
+        ):
+            body = _inject_merge_mode(body)
+        session_key = self._cookie_value(COOKIE_NAME)
+        limited = GATEWAY_LIMITS and not _token_for(session_key)
+        if self.command == "POST" and split.path in ("/trpg/api/action", "/trpg/api/retry") and body:
+            body = _apply_round_limit(body, limited)
+        quota_keys = []
+        if limited and self.command == "POST" and split.path == "/trpg/api/start":
+            quota_keys = [f"cookie:{session_key}", f"ip:{self._client_ip()}"]
+            reason = _quota_block_reason(quota_keys)
+            if reason:
+                self._send_json(429, {"error": reason})
+                return
 
         headers = {}
         for key, value in self.headers.items():
@@ -538,6 +645,8 @@ class FrontendHandler(BaseHTTPRequestHandler):
             conn.request(self.command, self.path, body=body, headers=headers)
             resp = conn.getresponse()
             payload = resp.read()
+            if quota_keys and resp.status == 200:
+                _quota_record(quota_keys)
             self.send_response(resp.status)
             for key, value in resp.getheaders():
                 lower = key.lower()
@@ -550,6 +659,10 @@ class FrontendHandler(BaseHTTPRequestHandler):
                 self.wfile.write(payload)
         finally:
             conn.close()
+
+    def _client_ip(self) -> str:
+        forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        return forwarded or self.headers.get("X-Real-IP") or self.client_address[0]
 
     # ── 静态 ──
     def _static(self, path: str):

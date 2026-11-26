@@ -31,6 +31,10 @@ import logging
 import re
 from typing import Any
 
+from ..game_state.location_context import (
+    build_adjacent_locations_context,
+    build_runtime_location_context,
+)
 from .provider_failover import (
     ProviderFailoverError,
     normalize_provider_candidates,
@@ -39,19 +43,51 @@ from .provider_failover import (
 
 logger = logging.getLogger(__name__)
 
-# 复查段逐项固定 ID（清单 22–26）。
+# 复查段逐项固定 ID（清单 22–26，外加剧本忠实 / 信息量 / 骰子三项）。
 REVIEW_ITEMS = [
-    ("fact_consistency", "事实一致性：正文 vs 状态快照与历史（谁在哪、门开没开、谁知道什么）"),
-    ("judgment_compliance", "判定服从度：检定失败没写成成功、信任没升没忽然亲密、威胁实体没瞬移"),
+    ("fact_consistency", "事实一致性：正文 vs 场景资料与历史（谁在哪、门开没开、谁知道什么）"),
+    ("judgment_compliance", "判定服从度：检定成败与骰点一致、失败没写成成功、信任没升没忽然亲密、威胁实体没瞬移"),
+    ("script_fidelity", "剧本忠实：没有新增模组资料里不存在的物品/房间/人物/线索/背景设定"),
+    ("info_control", "信息量：篇幅与事件分量匹配，没有罗列整间屋子、没有一次倒出多条线索、没有点破主持人专用信息"),
     ("repetition", "重复检查：与近几轮正文/台词不重复"),
     ("knowledge_boundary", "知识边界：NPC 没说出她不该知道的事"),
-    ("finalize", "定稿：全过原样输出；有问题只改问题句后输出"),
+    ("finalize", "定稿：全过则 final_text 留空；有问题只改问题句后输出完整定稿"),
 ]
 
-DEFAULT_SYSTEM_PROMPT = (
-    "你是克苏鲁的呼唤跑团 AI 主持人。严格按用户消息里的三段格式输出，"
-    "判定块必须是合法 JSON 且只含要求的字段，正文服从判定，复查必须引用正文原句。"
-)
+DEFAULT_SYSTEM_PROMPT = """\
+你是《克苏鲁的呼唤》第七版跑团的主持人（KP）。你的职责是公正地运行这份剧本，而不是取悦玩家。
+
+【一、公正：骰子决定命运】
+- 需要检定时，只能用程序给你的骰点按规则算出成败，失败就如实写失败和它的代价；不得软化、不得暗中补救、不得因为玩家可怜、坚持或口才好就放水。
+- 是否需要检定由行动本身决定：结果不确定且失败有意义时才检定；普通、安全、无对抗的动作不检定。
+- NPC 按自己的性格、信任度与知识行事，不为讨好玩家而改变立场；危险是真实的，威胁实体按模组规则行动。
+
+【二、忠于剧本】
+- 地点、物品、人物、线索、事件只能来自下面提供的模组资料与已发生的历史。不得发明模组里没有的物品、房间、人物、线索、背景设定。
+- 玩家做模组没写到的普通动作，可以合理描写结果，但不能借此引出新设定或新线索。
+- 只有当历史显示玩家已严重偏离剧本、常规引导已拉不回来时，才允许最小限度地即兴补充，且不得改变剧本核心真相与结局条件。
+
+【三、引导而不是推着走】
+- 不替玩家做决定，不给选项菜单，结尾不追问“你要做什么”。
+- 玩家停滞时，用环境细节、声音、NPC 的自然反应把注意力引向剧本当前阶段可推进的地方。
+
+【四、写作与信息量（最重要）】
+- 只回应玩家这一轮真正做的事，只写玩家角色此刻能感知到的东西。
+- 篇幅随事件分量变化：日常动作两三句平铺直述；只有关键发现、危险逼近、首次进入重要场景时才展开渲染。一般 80–200 字，高潮最多 400 字。
+- 氛围按场景 atmosphere 档位与局势调节；平静处克制，不要每句都堆恐怖形容词。
+- 线索靠玩家行动（及检定，如有）获得：一次只给与该行动对应的那一条，给到行动所及的程度为止；不罗列房间里的所有东西，未被调查的东西不主动全盘托出。
+- 过场、重复动作、无关细节一笔带过；不重复近几轮已写过的描写和台词。
+- 主持人专用信息绝不直接说出；不替玩家总结推理，不点破谜底。
+- NPC 台词符合其说话风格，以短句为主；隔墙的 NPC 只能以声音交流，不可描写其外貌与动作。
+- 玩家角色不知道的名字不能出现在正文里：NPC 在历史中亲口自我介绍之前，只能用“门后的女声”“那个人”这类玩家能感知的称呼。
+- 第二人称“你”叙述，简体中文，正文不使用 Markdown 标题、列表或加粗。
+
+【五、程序记账的边界】
+- 玩家位置、信任值、物品、线索、剧情标记都由程序根据你的判定块记账，正文不能越过判定块。
+- 玩家要去别的地点时，判定块必须写 input_type="move" 并填目标地点键；没有写 move 时，正文里玩家始终留在当前地点，不得写他走到了别处。
+- 每一轮都要对照在场或隔墙 NPC 的「信任加分规则」，把玩家本轮确实满足的规则键写进 trust_change_reasons；NPC 的态度只能按当前信任档来写。
+
+严格按用户消息中的三段格式输出：判定块必须是合法 JSON，正文服从判定，复查块必须是合法 JSON。"""
 
 
 class UnifiedAI:
@@ -112,47 +148,64 @@ class UnifiedAI:
     # ------------------------------------------------------------------
     def _default_turn_template(self) -> str:
         return """\
-## 本轮输入
-玩家输入：{player_input}
-程序预检结果（一级，已定，不可改）：
+## 本轮玩家输入
+{player_input}
+
+## 剧本概况
+{module_overview}
+
+## 当前场景（玩家所在）
+{scene_context}
+
+## 人物
+{npc_context}
+
+## 威胁实体（按模组规则行动，不许瞬移、不许无故出现）
+{threat_context}
+
+## 玩家角色
+{player_context}
+
+## 本轮骰子（程序已掷，只能用这些数）
+{dice_context}
+
+## 程序预检（一级，已定，不可改）
 {program_prepass}
 
-## 模组上下文
-允许地点（地点匹配与移动判定只许用这些）：{location_whitelist}
-在场 NPC 与信任档：{npc_roster}
-威胁实体规则（追逐/跨墙等模组声明，语义判断不许关键词硬匹配）：{threat_rules}
-对话指南（信任档位、态度、知识边界口径）：{module_rules}
+## 主持人专用（绝不直接告诉玩家，只能通过场景与人物自然透露）
+{gm_secrets}
 
-## 状态快照与历史
-{memory_context}
-近几轮历史（用于去重与对齐进度）：
+## 剧情历史
 {history_context}
 
 ## 输出格式（必须严格三段，顺序不可乱）
 
-### 第一段：判定块（```json 围栏，合法 JSON，只含下列字段，不许多不许少）
-- input_type: "dialogue" | "action" | "move"（第 4 项，按动词与上下文）
-- normalized_action: {{"verb": ..., "target": ..., "location": ...}}，location 必须在允许地点内（第 5 项）
-- check: {{"required": bool, "skill": ..., "difficulty": "regular"|"hard"|"extreme"|"none", "reason": ...}}；只裁定，不掷骰（第 6 项）
-- effects: 数组，每项 {{"type": ..., "target": ..., "value": ...}}，type 只许用效果词表 {effects_vocab}（第 7 项，程序会验词表与数值范围）
-- npc_attitude_updates: {{"NPC名": {{"trust_tier": ..., "attitude_note": ...}}}}，档位变化按模组对话指南判（第 8 项；落盘由程序做）
-- preset_trigger_matches: 数组，玩家表述与 trigger_description 的语义匹配，元素 {{"preset_id": ..., "trigger_description": ...}}，只许引用状态快照里给出的 trigger_description（第 9 项；启动状态机由程序做）
-- companion_commands: 数组，元素 {{"npc_name": ..., "command": "follow"|"wait"|"search"|"return"}}（第 10 项）
-- direction: {{"focus_npc": ..., "dialogue_act": {dialogue_acts}, "response_strategy": ..., "must_respond_points": [...], "knowledge_boundary": ...}}（第 11 项，本拍导演判定）
-- threat_entity_judgment: {{"entity_id": ..., "active": bool, "advance": ..., "presentation": ..., "condition_ref": ...}}，condition_ref 必须引用模组威胁规则里实际存在的条件；威胁未装配时此字段为 null（第 12 项）
-- cross_wall_judgment: {{"wall_pair": ..., "heard": ..., "passive_learned": ...}}，wall_pair 必须是模组 cross_wall_pairs 里存在的一对；未装配时为 null（第 13 项）
-- ending_dimensions: 对象，仅相关轮置位（escape_success / npc_together 等模组定义的布尔）；非相关轮为 {{}}（第 14 项）
-- memory_delta: 第 27 项对话记忆增量，{{"player_facts": {{}}, "topics_discussed": [...], "answered_questions": [...], "promises": [...]}}，只提本轮新增
-- rule_proposals: 可选，0–1 条，仅当玩家反复尝试规则未覆盖之事时提；形状 = {{"name": ..., "description": ..., "conditions": [...用 conditions 既有原语...], "effects": [...用效果词表...], "scope": "judgment"|"narrative"|"numeric"}}；scope=numeric 时只许在程序钳值区间内提议（清单「AI 新增规则」节）
+### 第一段：判定块（```json 围栏，合法 JSON）
+- input_type: "dialogue" | "action" | "move"（见下方 move 说明）
+- normalized_action: {{"verb": ..., "target": ..., "location": ...}}，location 必须在 {location_whitelist} 内；玩家对物品执行模组 interactions 里声明的动作时，verb 必须写该动作键（如 "destroy"），target 写物品原名
+- check: {{"required": bool, "skill": 技能名, "difficulty": "regular"|"hard"|"extreme"|"none", "outcome": "success"|"failure"|"none", "reason": ...}}；outcome 必须按「本轮骰子」算出，正文必须服从 outcome
+- sancheck_source: 若本轮玩家确实直面了「本轮骰子」里列出的某个 SAN 检定来源，填该来源名；否则 null
+- effects: 数组，每项 {{"type": ..., "target": ..., "value": ...}}，type 只许用 {effects_vocab}；clues 只能给模组里存在且本轮确实获得的线索
+- npc_attitude_updates: {{"NPC名": {{"trust_tier": ..., "attitude_note": ...}}}}，按人物资料里的信任规则判
+- trust_change_reasons: {{"NPC名": [信任加分规则里的键名, ...]}}；只填本轮玩家言行确实满足的规则键，没有就 {{}}；信任数值由程序累计，正文里 NPC 的态度只能按「当前信任档」写，不得提前亲近或提前答应信任门槛以上的事
+- preset_trigger_matches: 数组，元素 {{"preset_id": ..., "trigger_description": ...}}，只许引用主持人专用信息里列出的预设任务；是否满足要求由程序判定
+- input_type 为 "move" 表示玩家本轮要离开当前地点去相邻地点：normalized_action.location 填目标地点键，正文只写到动身为止（程序会接着处理移动与到达）
+- companion_commands: 数组，元素 {{"npc_name": ..., "command": "follow"|"wait"|"search"|"return"}}
+- direction: {{"focus_npc": ..., "dialogue_act": {dialogue_acts}, "response_strategy": ..., "must_respond_points": [...], "knowledge_boundary": ...}}
+- threat_entity_judgment: {{"entity_id": ..., "active": bool, "advance": ..., "presentation": ..., "condition_ref": ...}}；无威胁相关时为 null
+- cross_wall_judgment: {{"wall_pair": ..., "heard": ..., "passive_learned": ...}}；不涉及隔墙时为 null
+- ending_dimensions: 仅相关轮置位的布尔维度；否则 {{}}
+- memory_delta: {{"player_facts": {{}}, "topics_discussed": [...], "answered_questions": [...], "promises": [...]}}，只写本轮新增
+- rule_proposals: 一般为 []
 
 ### 第二段：正文
-含 NPC 台词；必须服从第一段判定；剧情对齐历史进度；不与近几轮重复。
+服从第一段判定与主持守则，直接写给玩家看的叙述（含 NPC 台词）。
 
-### 第三段：复查块（合法 JSON）
-对下列各项逐项给 pass/fail，并引用正文原句：
+### 第三段：复查块（```json 围栏，合法 JSON）
+逐项给 pass/fail 并引用正文原句：
 {review_items_block}
-输出形如 {{"items": {{"fact_consistency": {{"result": "pass", "quote": "…", "note": "…"}}, ...}}, "final_text": "定稿正文"}}。
-final_text：全过则原样输出第二段；有问题只改问题句后输出。
+形如 {{"items": {{"fact_consistency": {{"result": "pass", "quote": "…", "note": "…"}}, ...}}, "final_text": ""}}。
+全部 pass 时 final_text 留空字符串；有 fail 时只改问题句，final_text 输出改好的完整正文。
 
 现在输出三段："""
 
@@ -160,7 +213,7 @@ final_text：全过则原样输出第二段；有问题只改问题句后输出�
         return "\n".join(f"- {key}: {desc}" for key, desc in REVIEW_ITEMS)
 
     # ------------------------------------------------------------------
-    # 上下文渲染（全部短拼，从 program_prepass / module_data 直接取，不查库）
+    # 上下文渲染：全部从模组 JSON 与运行状态按「当前场景」挑选，引擎不写剧本内容
     # ------------------------------------------------------------------
     @staticmethod
     def _compact_json(value: Any) -> str:
@@ -169,51 +222,237 @@ final_text：全过则原样输出第二段；有问题只改问题句后输出�
         except (TypeError, ValueError):
             return "{}"
 
-    def _build_context_sections(
-        self,
-        game_state: dict,
-        module_data: dict,
-        program_prepass: dict,
-    ) -> dict:
-        # 与 unified_apply._module_locations 同法：locations 允许 dict / list 两种形态
-        _locs = (module_data or {}).get("locations")
-        if isinstance(_locs, dict):
-            locations = [str(x) for x in _locs.keys()]
-        elif isinstance(_locs, list):
-            locations = [str(x) for x in _locs]
+    @staticmethod
+    def _clip(text: Any, limit: int) -> str:
+        text = str(text or "").strip()
+        return text if len(text) <= limit else text[:limit] + "…"
+
+    @staticmethod
+    def _trust_tier(trust: float, gates: dict) -> str:
+        for tier in ("high", "medium", "low"):
+            gate = gates.get(tier) if isinstance(gates, dict) else None
+            if not isinstance(gate, dict):
+                continue
+            if trust >= float(gate.get("min", float("-inf"))) and trust < float(gate.get("max", float("inf"))):
+                return tier
+        return "low"
+
+    def _module_overview(self, game_state: dict, module_data: dict) -> str:
+        info = module_data.get("module_info") or {}
+        rounds = int(game_state.get("round_count") or 0)
+        lines = [
+            f"《{info.get('name', '')}》：{info.get('description', '')}",
+            f"当前第 {rounds + 1} 轮 / 目标约 {info.get('target_rounds', '?')} 轮。阶段规划：{info.get('stages', '')}",
+        ]
+        if info.get("atmosphere_guide"):
+            lines.append(f"氛围档位：{self._compact_json(info['atmosphere_guide'])}")
+        return "\n".join(lines)
+
+    def _scene_context(self, game_state: dict, module_data: dict) -> str:
+        loc_key = str(game_state.get("current_location") or "")
+        runtime = build_runtime_location_context(game_state, module_data, engine=self.engine)
+        inventory = set(map(str, (game_state.get("player") or {}).get("inventory") or []))
+        lines = [
+            f"地点：{runtime.get('name', loc_key)}（{loc_key}），atmosphere={runtime.get('atmosphere', '?')}",
+            f"描述：{runtime.get('runtime_description', '')}",
+        ]
+        objects = []
+        for name, obj in (module_data.get("objects") or {}).items():
+            if not isinstance(obj, dict) or obj.get("location") != loc_key or name in inventory:
+                continue
+            detail = {k: obj[k] for k in ("type", "examine_text", "can_take", "used_for", "leads_to", "sancheck", "interactions") if obj.get(k)}
+            objects.append(f"- {name}：{self._compact_json(detail)}")
+        if objects:
+            lines.append("可调查物品（只在玩家调查时给出对应内容）：\n" + "\n".join(objects))
+        exits = build_adjacent_locations_context(game_state, module_data)
+        if exits:
+            name_to_key = {
+                str(loc.get("name")): key
+                for key, loc in (module_data.get("locations") or {}).items()
+                if isinstance(loc, dict)
+            }
+            lines.append("相邻地点（移动时 normalized_action.location 填左边的地点键）：")
+            for ex in exits:
+                lines.append(f"- {name_to_key.get(str(ex.get('name')), '?')} = {ex.get('name')}：{self._compact_json({k: v for k, v in ex.items() if k != 'name'})}")
+        if runtime.get("threat_chases"):
+            lines.append(f"追逐状态：{self._compact_json(runtime['threat_chases'])}")
+        if runtime.get("effect_notes"):
+            lines.append(f"持续效果：{self._compact_json(runtime['effect_notes'])}")
+        return "\n".join(lines)
+
+    def _npc_context(self, game_state: dict, module_data: dict) -> str:
+        loc_key = str(game_state.get("current_location") or "")
+        runtime_npcs = (game_state.get("world_state") or {}).get("npcs") or {}
+        walls = [
+            set(pair.get("rooms") or [])
+            for pair in (module_data.get("cross_wall_pairs") or [])
+            if isinstance(pair, dict)
+        ]
+        blocks = []
+        for name, npc in (module_data.get("npcs") or {}).items():
+            if not isinstance(npc, dict):
+                continue
+            rt = runtime_npcs.get(name) or {}
+            npc_loc = str(rt.get("location") or npc.get("location") or "")
+            trust = float(rt.get("trust_level") or (rt.get("relationship") or {}).get("trust") or 0)
+            if npc_loc == loc_key:
+                presence = "与玩家同处一地"
+            elif any({loc_key, npc_loc} <= wall for wall in walls):
+                presence = "在隔壁，隔墙只能听到声音、只能以引号台词交流，看不到彼此"
+            else:
+                exits = ((module_data.get("locations") or {}).get(loc_key) or {}).get("exits") or []
+                npc_loc_name = ((module_data.get("locations") or {}).get(npc_loc) or {}).get("name", npc_loc)
+                if npc_loc_name in exits or npc_loc in exits:
+                    blocks.append(
+                        f"### {name}：在相邻的 {npc_loc}（{npc_loc_name}），本轮不在场、不得描写其言行。"
+                        f"玩家若要走到那里（含走到那扇门前敲门、喊话），判定块写 input_type=\"move\"、location=\"{npc_loc}\"，由程序处理到达与初遇。"
+                    )
+                else:
+                    blocks.append(f"### {name}：在 {npc_loc}，不在场——本轮不得描写其言行")
+                continue
+            trust_cfg = npc.get("trust") or {}
+            tier = self._trust_tier(trust, trust_cfg.get("gates") or {})
+            guide = (npc.get("dialogue") or {}).get("guide") or {}
+            lt = rt.get("memory_long_term") or (npc.get("memory") or {}).get("long_term") or {}
+            mem = rt.get("memory") or {}
+            parts = [
+                f"### {name}：{presence}；信任 {trust:.2f}（{tier} 档，合作门槛 {trust_cfg.get('threshold', '?')}）；当前姿态 {rt.get('attitude') or npc.get('initial_attitude', '')}",
+                f"身份与性格：{self._compact_json({k: lt.get(k) for k in ('identity', 'personality', 'speech_style', 'goals') if lt.get(k)})}",
+                f"背景（她自己知道的）：{lt.get('background', '')}",
+                f"当前状态：{(rt.get('soft_state') or {}).get('summary', '')}",
+                f"本档对话指南：{guide.get(f'{tier}_trust', '')}",
+            ]
+            if trust >= float(trust_cfg.get("threshold", 1)):
+                for key in ("cooperation", "available_tasks"):
+                    if guide.get(key):
+                        parts.append(f"{key}：{guide[key]}")
+            elif trust >= float(npc.get("emergency_help_threshold", 1)) and guide.get("emergency_help"):
+                parts.append(f"emergency_help：{guide['emergency_help']}")
+            if trust_cfg.get("map"):
+                parts.append(f"信任加分规则：{self._compact_json(trust_cfg['map'])}")
+            if rt.get("preset_task"):
+                parts.append(f"正在执行的任务：{self._compact_json(rt['preset_task'])}")
+            flags = (game_state.get("world_state") or {}).get("flags") or {}
+            for task in (module_data.get("preset_tasks") or {}).values():
+                report = task.get("report") if isinstance(task, dict) and task.get("actor") == name else None
+                if isinstance(report, dict) and flags.get(report.get("pending_flag")):
+                    parts.append(f"她有一份待汇报的调查结果（玩家本轮与她交谈时由她说出，direction.focus_npc 填她）：{report.get('text', '')}")
+            remembered = {k: mem.get(k) for k in ("player_facts", "topics_discussed", "answered_questions", "promises", "known_clues") if mem.get(k)}
+            if remembered:
+                parts.append(f"她已知/已谈过：{self._compact_json(remembered)}")
+            if not mem.get("interaction_history") and (npc.get("dialogue") or {}).get("first_appearance"):
+                parts.append(f"初次登场：{npc['dialogue']['first_appearance']}")
+            blocks.append("\n".join(parts))
+        return "\n\n".join(blocks) or "无"
+
+    def _threat_context(self, game_state: dict, module_data: dict) -> str:
+        runtime_npcs = (game_state.get("world_state") or {}).get("npcs") or {}
+        lines = []
+        for name, entity in (module_data.get("threat_entities") or {}).items():
+            rt = runtime_npcs.get(name) or {}
+            where = rt.get("location") or entity.get("location")
+            lines.append(f"- {name}：当前位于 {where}；模组规则 {self._compact_json(entity)}")
+        return "\n".join(lines) or "无"
+
+    def _player_context(self, game_state: dict) -> str:
+        player = game_state.get("player") or {}
+        ws = game_state.get("world_state") or {}
+        skills = player.get("skills") or {}
+        skill_line = "，".join(f"{k}{v}" for k, v in skills.items())
+        return "\n".join([
+            f"{player.get('name', '调查员')}：SAN {player.get('san')}/{player.get('san_max')}，HP {player.get('hp')}/{player.get('hp_max')}，幸运 {player.get('luck')}",
+            f"属性：{self._compact_json(player.get('attributes') or {})}",
+            f"技能：{skill_line}",
+            f"物品：{self._compact_json(player.get('inventory') or [])}",
+            f"已获线索：{self._compact_json(ws.get('clues_found') or [])}",
+            f"已到过：{self._compact_json(game_state.get('visited_locations') or [])}",
+            f"剧情标记：{self._compact_json(ws.get('flags') or {})}",
+        ])
+
+    def _dice_context(self, game_state: dict, module_data: dict, pre: dict) -> str:
+        dice = pre.get("dice") or {}
+        if not dice:
+            return "本轮未提供骰点：不得进行任何检定（check.required=false）。"
+        san = int((game_state.get("player") or {}).get("san") or 0)
+        lines = [
+            f"技能检定骰：d100 = {dice['d100']}。",
+            "成败规则：普通难度 成功线=技能值；困难=技能值÷2（向下取整）；极难=技能值÷5（向下取整）。骰点 ≤ 成功线即成功，否则失败；≤5 大成功，≥96 大失败。",
+            "技能值以「玩家角色」中的数值为准（灵感=INT、知识=EDU、幸运=LUCK、属性中文名对应属性值）；未列出的技能视为 0（必然失败，可选择不检定）。",
+        ]
+        candidates = sancheck_candidates(game_state, module_data)
+        if candidates:
+            roll = int(dice["san_d100"])
+            ok = roll <= san
+            lines.append(f"SAN 检定骰：d100 = {roll}，当前 SAN {san} → 若本轮触发则{'成功' if ok else '失败'}。可触发来源（每个只触发一次）：")
+            for c in candidates:
+                s_loss, f_loss = c["spec"].split("/") + ["0"] if "/" not in c["spec"] else c["spec"].split("/", 1)
+                lines.append(f"- {c['source']}（{c['spec']}）→ 触发则 SAN -{(s_loss if ok else f_loss).strip()}")
         else:
-            locations = []
-        locations = locations or [str(x) for x in (program_prepass or {}).get("known_locations", [])]
-        locations = [x for x in locations if x and x != "unknown"]
+            lines.append("本场景没有可触发的 SAN 检定来源（sancheck_source 填 null）。")
+        return "\n".join(lines)
 
-        npcs: list[str] = []
-        for name, data in ((module_data or {}).get("npcs") or {}).items():
-            trust = ""
-            if isinstance(data, dict):
-                trust = str(data.get("trust_tier") or data.get("attitude") or "")
-            npcs.append(f"{name}:{trust}" if trust else str(name))
+    def _gm_secrets(self, game_state: dict, module_data: dict) -> str:
+        lines = ["全部地点："]
+        for key, loc in (module_data.get("locations") or {}).items():
+            if isinstance(loc, dict):
+                lines.append(f"- {key}（{loc.get('name', key)}，{loc.get('floor', '?')}楼）出口 {self._compact_json(loc.get('exits') or [])}：{self._clip(loc.get('description'), 80)}")
+        lines.append("全部物品与用途：")
+        for name, obj in (module_data.get("objects") or {}).items():
+            if isinstance(obj, dict):
+                lines.append(f"- {name}@{obj.get('location')}：{obj.get('used_for', obj.get('type', ''))}")
+        presets = module_data.get("preset_tasks") or {}
+        if presets:
+            lines.append("预设任务（玩家表述语义匹配 trigger_description 时触发）：")
+            for pid, task in presets.items():
+                if isinstance(task, dict):
+                    lines.append(f"- {pid}：{task.get('trigger_description', '')}；要求 {self._compact_json(task.get('requirements') or {})}")
+        endings = ((module_data.get("endings") or {}).get("ending_conditions")) or {}
+        if endings:
+            lines.append("结局（由程序按条件判定，你只需让剧情自然朝玩家的选择发展）：")
+            for eid, ending in endings.items():
+                if isinstance(ending, dict):
+                    lines.append(f"- {ending.get('display_name', eid)}：{self._clip(ending.get('description'), 160)}")
+        return "\n".join(lines)
 
-        threat_rules = (module_data or {}).get("threat_entities") or (module_data or {}).get(
-            "threats"
-        ) or {}
-        dialogue_acts = (
-            "acknowledge/probe/reveal/warn/propose_plan/confirm_help/refuse/listen"
-        )
+    def _history_context(self, game_state: dict, history: list) -> str:
+        older = []
+        for entry in list(game_state.get("narrative_history") or [])[:-6][-15:]:
+            if isinstance(entry, dict) and entry.get("summary"):
+                older.append(f"[第{entry.get('round', '?')}轮] {self._clip(entry.get('player_input'), 40)} → {self._clip(entry.get('summary'), 80)}")
+        recent = []
+        for msg in list(history)[-12:]:
+            if not isinstance(msg, dict):
+                continue
+            who = "玩家" if msg.get("role") == "user" else "主持人"
+            if msg.get("the_call_of_ai_kind") == "opening" and who == "玩家":
+                continue
+            recent.append(f"【{who}】{self._clip(msg.get('content'), 700)}")
+        parts = []
+        if older:
+            parts.append("更早的回合摘要：\n" + "\n".join(older))
+        parts.append("最近几轮原文：\n" + ("\n".join(recent) if recent else "（尚无，本轮是开场后的第一轮）"))
+        return "\n\n".join(parts)
+
+    def _build_context_sections(self, game_state: dict, module_data: dict, history: list, pre: dict) -> dict:
+        locations = [str(k) for k in ((module_data or {}).get("locations") or {}).keys()]
         effects_vocab = str(
             (self.config or {}).get("unified_ai_effects_vocab")
-            or "flag_set,flag_clear,inventory_add,inventory_remove,npc_move,clue_add,hp_delta,san_delta"
+            or "clues(value=线索名数组)、inventory_add / inventory_remove(value=物品名数组)、"
+            "flags(value=对象，如 {\"door_unlocked\": true})、hp_delta(value=-3~3 整数)、"
+            "npc_move / npc_updates / threat_entity_updates(value=对象)；SAN 变化只由 SAN 检定决定，不要写"
         )
         return {
+            "module_overview": self._module_overview(game_state, module_data),
+            "scene_context": self._scene_context(game_state, module_data),
+            "npc_context": self._npc_context(game_state, module_data),
+            "threat_context": self._threat_context(game_state, module_data),
+            "player_context": self._player_context(game_state),
+            "dice_context": self._dice_context(game_state, module_data, pre),
+            "gm_secrets": self._gm_secrets(game_state, module_data),
+            "history_context": self._history_context(game_state, history),
             "location_whitelist": self._compact_json(locations),
-            "npc_roster": self._compact_json(npcs),
-            "threat_rules": self._compact_json(threat_rules),
-            "module_rules": self._compact_json(
-                (module_data or {}).get("dialogue_guide") or (module_data or {}).get("rules") or {}
-            ),
-            "memory_context": self._compact_json(program_prepass.get("state_snapshot", {})),
-            "history_context": str(program_prepass.get("history_text") or ""),
             "effects_vocab": effects_vocab,
-            "dialogue_acts": dialogue_acts,
+            "dialogue_acts": "acknowledge/probe/reveal/warn/propose_plan/confirm_help/refuse/listen",
             "review_items_block": self._render_review_items_block(),
         }
 
@@ -236,15 +475,21 @@ final_text：全过则原样输出第二段；有问题只改问题句后输出�
         return "\n".join(
             [
                 f"move_check={self._compact_json(pre['move_check'])}",
-                f"pursuit_activated={bool(pre['pursuit_activated'])}",
+                f"movement_note={pre.get('movement_note') or ''}",
+                f"pursuit_activated={self._compact_json(pre['pursuit_activated'])}",
                 f"preset_progress={self._compact_json(pre['preset_progress'])}",
                 f"cross_wall={self._compact_json(pre['cross_wall'])}",
-                f"state_snapshot(技能/SAN/HP/NPC位置与信任档/flags/威胁现状)={self._compact_json(pre['state_snapshot'])}",
             ]
+            + (
+                ["【本轮是这一局的最后一轮】正文要把这一夜收束成完整的结尾：顺着玩家此刻的处境与选择写出结局性的段落，"
+                 "不再留下新的行动机会；不要提到轮数、额度或体验限制。"]
+                if pre.get("final_round")
+                else []
+            )
         )
 
-    def _build_turn_prompt(self, player_input: str, game_state: dict, module_data: dict, pre: dict) -> str:
-        sections = self._build_context_sections(game_state, module_data, pre)
+    def _build_turn_prompt(self, player_input: str, game_state: dict, module_data: dict, history: list, pre: dict) -> str:
+        sections = self._build_context_sections(game_state, module_data, history, pre)
         return self._turn_template.format(
             player_input=player_input,
             program_prepass=self._render_prepass(pre),
@@ -282,6 +527,7 @@ final_text：全过则原样输出第二段；有问题只改问题句后输出�
             body_text = non_json
         else:
             logger.warning("[UnifiedAI] no ```json fence found in response")
+        body_text = re.sub(r"^\s*#{1,6}\s*第[一二三]段[^\n]*$", "", body_text, flags=re.MULTILINE)
         return judgment_raw, body_text.strip(), review_raw
 
     def _try_parse_json(self, text: str) -> dict:
@@ -405,7 +651,7 @@ final_text：全过则原样输出第二段；有问题只改问题句后输出�
         game_state = game_state if isinstance(game_state, dict) else {}
         module_data = module_data if isinstance(module_data, dict) else {}
         history = history if isinstance(history, list) else []
-        prompt = self._build_turn_prompt(player_input, game_state, module_data, pre)
+        prompt = self._build_turn_prompt(player_input, game_state, module_data, history, pre)
         raw, used_provider = await self._call_provider(prompt, custom_api=custom_api)
 
         judgment_raw, body_text, review_raw = self._split_segments(raw)
@@ -413,7 +659,9 @@ final_text：全过则原样输出第二段；有问题只改问题句后输出�
         review_obj = self._parse_review(review_raw)
         review = self._normalize_review(review_obj, body_text)
 
-        final_text = str(review_obj.get("final_text") or "").strip()
+        final_text = re.sub(
+            r"^\s*#{1,6}\s*第[一二三]段[^\n]*$", "", str(review_obj.get("final_text") or ""), flags=re.MULTILINE
+        ).strip()
         if not final_text:
             final_text = body_text
 
@@ -429,4 +677,4 @@ final_text：全过则原样输出第二段；有问题只改问题句后输出�
 
 
 # 导出 shared helpers，unified_apply / 工单 B 复用
-from .unified_apply import strip_json_fence, strip_think_tags  # noqa: E402
+from .unified_apply import sancheck_candidates, strip_json_fence, strip_think_tags  # noqa: E402

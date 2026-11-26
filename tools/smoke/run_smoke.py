@@ -962,7 +962,7 @@ def one_layer_single_call(r: Report):
     unified = info.get("last_result") or {}
     r.eq(unified.get("ok"), True, "UnifiedAI 判定块解析成功（ok=True）")
     r.eq(unified.get("final_text"), final_text, "UnifiedAI 返回 final_text 与假回复一致")
-    r.eq(set(unified.get("review") or {}), set(harness.UNIFIED_REVIEW_KEYS), "复查块五项齐全")
+    r.eq(set(unified.get("review") or {}), set(harness.UNIFIED_REVIEW_KEYS), "复查块各项齐全")
     r.check((unified.get("judgment") or {}).get("input_type") == "action", "判定块被解析为 dict")
     print(f"  [INFO] 模型调用计数 = {provider_calls}（g.calls={g.calls}）")
     print(f"  [INFO] update_state 调用 = {len(g.update_state_calls)} 次，round_count {rounds_before} → {g.state['round_count']}")

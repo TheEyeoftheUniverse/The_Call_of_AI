@@ -784,7 +784,8 @@ def create_trpg_app(plugin):
         player_input = data.get("input", "").strip()
         move_to = data.get("move_to", "").strip() or None
         custom_api = data.get("custom_api") or None
-        merge_mode = bool(data.get("merge_mode", False))
+        merge_mode = True  # 只保留一层模式（UnifiedAI）；请求里的 merge_mode 不再采信
+        round_limit = int(data.get("round_limit") or 0)
         if isinstance(custom_api, dict) and not any(
             isinstance(v, dict) and v.get("base_url") and v.get("api_key") and v.get("model")
             for v in custom_api.values()
@@ -823,6 +824,7 @@ def create_trpg_app(plugin):
                         move_to=move_to,
                         custom_api=custom_api,
                         merge_mode=merge_mode,
+                        round_limit=round_limit,
                     )
 
                     narrative = result["narrative_result"]["narrative"]
@@ -1108,7 +1110,8 @@ def create_trpg_app(plugin):
             return jsonify({"error": f"无效的重试起点: {retry_from}"}), 400
 
         custom_api = data.get("custom_api") or None
-        merge_mode = bool(data.get("merge_mode", False))
+        merge_mode = True  # 只保留一层模式（UnifiedAI）；请求里的 merge_mode 不再采信
+        round_limit = int(data.get("round_limit") or 0)
 
         session_id = web_session["session_id"]
         _action_results.pop(cookie_id, None)
@@ -1125,6 +1128,7 @@ def create_trpg_app(plugin):
                         retry_from=retry_from,
                         custom_api=custom_api,
                         merge_mode=merge_mode,
+                        round_limit=round_limit,
                     )
 
                     narrative = result["narrative_result"]["narrative"]

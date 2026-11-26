@@ -18,6 +18,7 @@ from .ai_layers.narrative_ai import NarrativeAI
 from .ai_layers.story_ai import StoryAI
 from .ai_layers.unified_ai import UnifiedAI
 from .ai_layers.unified_apply import (
+    resolve_unified_dice,
     validate_and_build_changes,
     extract_memory_delta,
     extract_companion_commands,
@@ -46,10 +47,7 @@ class TheCallOfAIPlugin:
         ("narrative", "文案AI · 生成叙述", True),
     ]
     PROGRESS_STEPS_MERGED = [
-        ("rule_intent", "规则AI · 意图解析", True),
-        ("rule_adjudication", "规则AI · 裁定行为", True),
-        ("rule_check", "规则层 · 执行判定", False),
-        ("story", "剧情AI · 节奏+叙述", True),
+        ("story", "主持人 · 判定与叙述", True),
     ]
 
     def __init__(self, config=None, provider_registry=None):
@@ -234,7 +232,7 @@ class TheCallOfAIPlugin:
         return turns
 
     async def _precheck_action(self, session_id: str, player_input: str, history: list,
-                               move_to: str, state: dict, module_data: dict) -> tuple:
+                               move_to: str, state: dict, module_data: dict, merge_mode: bool = False) -> tuple:
         """执行AI处理前的预检查（结局、移动、纯移动、输入分类）。
 
         Returns:
@@ -417,6 +415,16 @@ class TheCallOfAIPlugin:
             active_task_note = self.session_manager.get_active_preset_task_note(session_id)
             effective_movement_note = move_movement_note or active_task_note or None
 
+            if (threat_present or non_follow_npc_present or chase_active or follow_arrival_reaction_context or effective_movement_note) and merge_mode:
+                # 一层模式：到场叙述也交给 UnifiedAI，主持人只写到达所见与在场者的自然反应
+                if follow_arrival_reaction_context:
+                    self.session_manager.mark_follow_arrival_reactions_seen(session_id, follow_arrival_reaction_context)
+                return None, {
+                    "move_check_result": move_check_result,
+                    "move_movement_note": effective_movement_note,
+                    "state": state,
+                    "arrival_only": loc_name,
+                }
             if threat_present or non_follow_npc_present or chase_active or follow_arrival_reaction_context or effective_movement_note:
                 if follow_arrival_reaction_context:
                     self.session_manager.mark_follow_arrival_reactions_seen(
@@ -610,7 +618,7 @@ class TheCallOfAIPlugin:
             else:
                 self._finish_progress_step(session_id, sk, step_cache.get("metrics", {}), "已缓存")
 
-    async def _process_action_core(self, session_id: str, player_input: str, history: list, move_to: str = None, retry_from: str = None, custom_api: dict | None = None, merge_mode: bool = False) -> dict:
+    async def _process_action_core(self, session_id: str, player_input: str, history: list, move_to: str = None, retry_from: str = None, custom_api: dict | None = None, merge_mode: bool = False, round_limit: int = 0, allow_text_move: bool = True) -> dict:
         """核心三层AI处理，返回结构化结果。可被 AstrBot 消息处理和 WebUI API 共同调用。
 
         retry_from: 重试起点。None=正常执行, "rule"=从规则AI重试, "rhythm"=从节奏AI重试, "narrative"=从文案AI重试
@@ -643,6 +651,7 @@ class TheCallOfAIPlugin:
             # ===== 预检查阶段（重试时跳过） =====
             move_check_result = None
             move_movement_note = None
+            precheck_arrival_only = None
             pending_npc_report = {}
 
             if retry_from:
@@ -651,11 +660,12 @@ class TheCallOfAIPlugin:
                 pending_npc_report = cache.get("pending_npc_report", {})
             else:
                 early_result, precheck_ctx = await self._precheck_action(
-                    session_id, player_input, history, move_to, state, module_data)
+                    session_id, player_input, history, move_to, state, module_data, merge_mode=merge_mode)
                 if early_result is not None:
                     return early_result
                 move_check_result = precheck_ctx["move_check_result"]
                 move_movement_note = precheck_ctx.get("move_movement_note")
+                precheck_arrival_only = precheck_ctx.get("arrival_only")
                 state = precheck_ctx["state"]
 
                 # 初始化重试缓存
@@ -686,11 +696,24 @@ class TheCallOfAIPlugin:
                     state_snapshot = copy.deepcopy(state)
                 except Exception:
                     state_snapshot = state if isinstance(state, dict) else {}
+                # 骰子先掷：模型按这两颗骰写正文，程序再独立裁定成败（见 resolve_unified_dice）
+                unified_dice = {"d100": coc_rules.roll_d100(), "san_d100": coc_rules.roll_d100()}
+                # 威胁激活只看移动目标与输入关键词，调用前就算好，让正文知道它被惊动了
+                pursuit_activation = self.session_manager.evaluate_pursuit_activation(
+                    session_id, target_location=move_to, player_input=player_input,
+                )
+                if precheck_arrival_only:
+                    player_input = f"（玩家刚刚移动到了{precheck_arrival_only}，还没有开口说话，也没有做其他动作）"
                 program_prepass = {
                     "move_check": move_check_result or {},
-                    "pursuit_activated": (cache.get("hard_changes") or {}).get("pursuit") or {},
+                    "movement_note": move_movement_note or "",
+                    "pursuit_activated": pursuit_activation,
                     "state_snapshot": state_snapshot,
+                    "dice": unified_dice,
+                    # 体验额度：到上限这一轮由主持人收束成结尾，随后进入结局
+                    "final_round": bool(round_limit) and int(state.get("round_count") or 0) + 1 >= round_limit,
                 }
+                dice_outcome = {}
                 self._start_progress_step(session_id, "story", "统一AI 正在处理")
                 unified_trace_id = f"{session_id}:unified"
                 # 失败姿态（主开发者定的）：大不了就重试 —— 先整轮重跑一次；
@@ -726,7 +749,11 @@ class TheCallOfAIPlugin:
                             # 判定成功但正文为空 = 「成功但无叙事」空回合，同样按失败重试
                             unified_error = "未产出正文（final_text 为空）"
                         else:
+                            dice_outcome = resolve_unified_dice(result.get("judgment") or {}, state, module_data, unified_dice)
                             unified_error = ""
+                            if dice_outcome.get("mismatch") and _attempt == 1:
+                                # 正文与骰点矛盾：整轮重写一次；第二次仍矛盾则以程序裁定为准照常结算
+                                unified_error = f"检定结果与骰点不符（{dice_outcome['mismatch']}）"
                     if not unified_error:
                         break
                     if _attempt == 1:
@@ -749,6 +776,34 @@ class TheCallOfAIPlugin:
                 except Exception:
                     logger.debug("[The Call of AI] 一层模式进度步骤收尾失败（忽略）")
 
+                judgment_for_move = result.get("judgment") if isinstance(result.get("judgment"), dict) else {}
+                _move_loc = str(((judgment_for_move.get("normalized_action") or {}) if isinstance(judgment_for_move.get("normalized_action"), dict) else {}).get("location") or "").strip()
+                if (
+                    allow_text_move
+                    and not move_to
+                    and judgment_for_move.get("input_type") == "move"
+                    and _move_loc
+                    and _move_loc != state.get("current_location")
+                    and _move_loc in ((module_data or {}).get("locations") or {})
+                ):
+                    if _move_loc in self.session_manager._get_available_moves(session_id):
+                        # 文字移动：与点地图同一条路径（守门/闪避检定/初遇/到场叙述），本次正文作废
+                        logger.info(f"[The Call of AI] 一层模式文字移动 → {_move_loc}，按地图移动重跑本轮")
+                        return await self._process_action_core(
+                            session_id, player_input, history, move_to=_move_loc,
+                            custom_api=custom_api, merge_mode=True, round_limit=round_limit,
+                        )
+                    # 去不了（不相邻/门锁着/被隐藏）：让主持人把「尝试却没能过去」写进正文，不再判移动
+                    _loc_name = ((module_data.get("locations") or {}).get(_move_loc) or {}).get("name", _move_loc)
+                    logger.info(f"[The Call of AI] 一层模式文字移动 → {_move_loc} 不可达，重写为未能前往")
+                    return await self._process_action_core(
+                        session_id,
+                        f"{player_input}\n（程序：玩家想去的「{_loc_name}」此刻去不了——不相邻、门锁着或路被挡住。"
+                        "正文写他尝试却没能过去；input_type 不要写 move。）",
+                        history, custom_api=custom_api, merge_mode=True, round_limit=round_limit,
+                        allow_text_move=False,
+                    )
+
                 hard_changes = {}
                 _dropped = []
                 if result.get("ok"):
@@ -757,6 +812,12 @@ class TheCallOfAIPlugin:
                         hard_changes = {}
                 final_text = result.get("final_text") or ""
                 logger.info(f"[The Call of AI] 一层模式结果: ok={result.get('ok')} dropped={_dropped}")
+                _j = result.get("judgment") or {}
+                logger.info(
+                    "[The Call of AI] 一层判定: input_type=%s action=%s check=%s trust=%s presets=%s",
+                    _j.get("input_type"), _j.get("normalized_action"), _j.get("check"),
+                    _j.get("trust_change_reasons"), _j.get("preset_trigger_matches"),
+                )
 
                 judgment = result.get("judgment") or {}
                 if not isinstance(judgment, dict):
@@ -766,9 +827,35 @@ class TheCallOfAIPlugin:
                 cache["unified_review"] = result.get("review") or {}
 
                 # 公共尾巴所需的变量接缝（一层模式下规则层/节奏层产物均为空）
-                rule_plan = {"normalized_action": {}, "feasibility": {"ok": True, "reason": None}, "check": {"required": False}}
-                rule_result = {}
-                sancheck_result = None
+                _check = judgment.get("check") if isinstance(judgment.get("check"), dict) else {}
+                rule_plan = {
+                    "normalized_action": judgment.get("normalized_action") if isinstance(judgment.get("normalized_action"), dict) else {},
+                    "feasibility": {"ok": True, "reason": None},
+                    "check": {"required": bool(_check.get("required")), "skill": _check.get("skill"), "difficulty": _check.get("difficulty")},
+                }
+                rule_result = dict(dice_outcome.get("rule_result") or {})
+                if move_check_result:
+                    rule_result["movement_check"] = move_check_result
+                sancheck_result = dice_outcome.get("sancheck_result")
+                # SAN 只按模组声明的 SAN 检定与骰点扣减；模型自报的 san_delta 不采信，HP 变化收紧到 ±3
+                hard_changes.pop("san_delta", None)
+                if sancheck_result:
+                    self.session_manager.record_sancheck(session_id, sancheck_result["entity_name"])
+                    if sancheck_result.get("san_loss"):
+                        hard_changes["san_delta"] = int(sancheck_result["san_loss"])
+                if "hp_delta" in hard_changes:
+                    hard_changes["hp_delta"] = max(-3, min(3, int(hard_changes["hp_delta"])))
+                # 模组声明的物品交互（如 destroy）与威胁激活，走与三层相同的程序结算
+                _target = str(rule_plan["normalized_action"].get("target") or "").strip()
+                if _target in ((module_data or {}).get("objects") or {}):
+                    rule_plan["normalized_action"] = {
+                        **rule_plan["normalized_action"], "target_kind": "object", "target_key": _target,
+                    }
+                hard_changes = self._merge_world_changes(
+                    hard_changes,
+                    self.session_manager.build_interaction_changes(session_id, rule_plan, rule_result),
+                )
+                hard_changes = self._merge_world_changes(hard_changes, pursuit_activation)
                 rhythm_result = {}
                 merged_narrative_result = {"narrative": final_text, "summary": (final_text or "")[:120]}
 
@@ -858,6 +945,30 @@ class TheCallOfAIPlugin:
                             f"{[x.get('name') for x in overlay_ledger if x.get('accepted')]}"
                         )
 
+                # 预设任务：AI 只做语义匹配，门槛（信任/位置）由 start_preset_task 校验
+                for _match in (judgment.get("preset_trigger_matches") or []) if isinstance(judgment.get("preset_trigger_matches"), list) else []:
+                    _pid = str((_match or {}).get("preset_id") or "").strip() if isinstance(_match, dict) else ""
+                    _task = ((module_data or {}).get("preset_tasks") or {}).get(_pid)
+                    if not isinstance(_task, dict) or not _task.get("actor"):
+                        continue
+                    preset_result = self.session_manager.start_preset_task(session_id, str(_task["actor"]), _pid)
+                    logger.info(f"[The Call of AI] 一层模式预设任务 {_pid}: {preset_result}")
+                    if preset_result.get("success"):
+                        hard_changes = self._merge_world_changes(hard_changes, preset_result.get("changes", {}))
+                # 待汇报的调查结果：本轮正文已按提示由 NPC 说出，这里落盘交付
+                if memory_npc:
+                    pending_npc_report = self.session_manager.deliver_pending_npc_reports(session_id, memory_npc)
+                    if isinstance(pending_npc_report, dict) and pending_npc_report.get("delivered"):
+                        logger.info(f"[The Call of AI] 一层模式交付NPC调查报告: {pending_npc_report}")
+                # 信任：只认模组信任规则里的键，增量与去重由 _apply_trust_changes 结算
+                _trust_reasons = judgment.get("trust_change_reasons")
+                if isinstance(_trust_reasons, dict):
+                    for _npc, _reasons in _trust_reasons.items():
+                        if isinstance(_reasons, list) and _reasons:
+                            rhythm_result.setdefault("npc_memory_updates", {}).setdefault(str(_npc), {})[
+                                "trust_change_reasons"
+                            ] = [str(r) for r in _reasons]
+
                 soft_changes = {}
                 merged_changes = self._merge_world_changes(hard_changes, soft_changes)
                 self._apply_memory_updates(rhythm_result, merged_changes)
@@ -902,6 +1013,11 @@ class TheCallOfAIPlugin:
                 ending = self.session_manager.resolve_turn_ending(
                     session_id, rhythm_result, location_entered=bool(move_to)
                 )
+                if not ending and program_prepass["final_round"]:
+                    self.session_manager.trigger_ending(session_id, "round_limit")
+                    # 结局正文就是主持人本轮写的收束段落（模组没有为额度上限写硬编码结局）
+                    self.session_manager.get_session(session_id)["world_state"]["flags"]["ending_hardcoded_text"] = final_text
+                    ending = {"ending_id": "round_limit", "text": final_text}
                 if ending:
                     self._skip_progress_step(session_id, "narrative", "结局触发，跳过文案AI")
                     cache["retry_from_hint"] = None

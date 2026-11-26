@@ -1,4 +1,4 @@
-# 运行依赖；AstrBot 宿主由部署环境单独提供
+# 运行依赖（独立运行：python h5/launcher.py）
 quart>=0.19,<1
 hypercorn>=0.16,<1
 httpx>=0.24,<1

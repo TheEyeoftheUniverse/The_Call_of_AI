@@ -18,49 +18,66 @@ v4 起，项目按“内核 / 模组 / 扩展”三层拆分：
 
 扩展是可信代码接口，不是恶意 Python 沙箱。扩展代码在宿主进程执行，哈希锁也不提供操作系统级隔离，使用前必须审阅来源。
 
-默认回合链路是 `Rule AI -> Rhythm AI -> Narrative AI`；WebUI 可切换到合并模式 `Rule AI -> Story AI`。每层支持独立 provider 与 fallback，失败后可从中断的层重试。
+## 回合链路：一层主持人
+
+每个玩家回合只调用一次模型（`ai_layers/unified_ai.py`），由它完成判定、叙述与自检，程序负责全部记账：
+
+- **骰子先掷**：程序在调用前掷好技能骰与 SAN 骰，模型按骰点写正文；程序再按 COC7 规则独立裁定成败，模型自报与骰点不符则整轮重写。SAN 只按模组声明的 SAN 检定扣减。
+- **按场景组织上下文**：当前地点与可调查物品、在场或隔墙的 NPC（当前信任档的对话指南、记忆、待汇报内容）、威胁状态、玩家角色、近几轮原文，以及只给主持人看的全剧要点，全部从模组 JSON 读取，引擎不写剧本内容。
+- **程序记账**：移动（文字移动与点地图走同一路径）、信任加分（只认模组 `trust.map` 的键）、预设任务、物品交互、威胁激活、结局触发都由程序结算。
+- **主持守则**：公正服从骰子、忠于剧本不加设定、引导不代替决定、控制篇幅与信息量（见 `DEFAULT_SYSTEM_PROMPT`）。
+
+结局叙述与后日谈仍复用 `narrative_ai.py`。旧的三层链路（Rule → Rhythm → Narrative）代码暂留但已不可达，服务端固定走一层。
 
 会话存档当前为 schema v2，旧版本存档不能继续使用。
 
 ## 核心能力
 
-- **规则与叙事分离**：规则层产出硬变化，节奏层产出软变化，合并后交给文案层；`update_state` 是唯一状态写入点。
 - **数据驱动玩法**：条件 DSL（AND/OR/NOT、数值比较、回合与实体状态）、effects、地点/NPC/物品/触发器/结局均由模组声明。
 - **多实体追猎**：每个威胁实体可配置独立 pursuit 行为；内置 `hunter` 支持移动延迟、门阻隔、守门与同室抓捕。
-- **地图系统**：地点 key 与显示名分离、锁门、战争迷雾、隐藏与揭示、微场景入口、可达性提示与 Cytoscape 渲染。
-- **NPC 与同伴**：位置、记忆、信任 `trust_map`、称谓三档、隔墙对话、follow/wait/bait 同伴模式。
+- **地图系统**：地点 key 与显示名分离、锁门、战争迷雾、隐藏与揭示、微场景入口、可达性提示。
+- **NPC 与同伴**：位置、记忆、信任 `trust_map`、隔墙对话、follow/wait/bait 同伴模式、预设协作任务。
 - **COC7 角色卡**：属性、技能、职业、背景、随机生成、模板导出、JSON 导入与服务端硬校验。
-- **存档与恢复**：Web 会话持久化、显式继续存档、过期存档清理、扩展状态随存档往返。
-- **自定义 API**：前端可按层填写 OpenAI 兼容 API，保存在浏览器本地。
-- **模组编辑器**：WebUI 主页可打开，也可直接访问 `/trpg/module-editor/`；只编辑地图视觉字段，不调 LLM。
+- **存档与恢复**：Web 会话持久化、显式继续存档、过期存档清理。
 
-## 安装与启动
+## 运行
 
-1. 先部署 AstrBot，并确认插件目录可用。
-2. 将本仓库放入 AstrBot 的插件目录。
-3. 安装运行依赖（AstrBot 宿主本身由其部署方式提供）：
+依赖：Python 3.10+。
 
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
+```bash
+python -m pip install -r requirements.txt
+PROVIDER_BASE_URL=https://<OpenAI 兼容网关>/v1 \
+PROVIDER_API_KEY=<服务端密钥> \
+PROVIDER_MODEL=<模型名> \
+python h5/launcher.py
+```
 
-4. 在插件配置里填写真实可用的 provider ID。
-5. 启动 AstrBot 后，访问 `http://<host>:<webui_port>/trpg/`。
+打开 `http://<host>:8900/` 即为比赛版 H5。启动器会在进程内启动引擎（`127.0.0.1:8901`），对外只暴露前台端口：静态托管 `h5/`、反向代理 `/trpg/*`、魔搭 OAuth 登录。旧版 WebUI 仍可通过引擎端口的 `/trpg/` 访问（仅调试用）。
 
-默认端口是 `9999`。完整配置说明见 [CONFIG.md](./CONFIG.md) 和 [_conf_schema.json](./_conf_schema.json)。
+### 两种游玩模式
 
-## 主要配置项
+| 模式 | 谁出模型费用 | 限制 |
+|------|------|------|
+| 主办方网关（默认） | 服务端 `PROVIDER_API_KEY` | 每人每天局数、每局轮数、全站每日总局数、网关并发 |
+| 魔搭登录 | 玩家自己的魔搭 API-Inference 额度（OAuth，令牌只存服务端内存） | 无 |
 
-| 字段 | 说明 |
-|------|------|
-| `module_name` | 默认模组文件名，不含 `.json` |
-| `rule_ai_provider` | 规则层 provider ID |
-| `rule_ai_provider_fallbacks` | 规则层 fallback 列表 |
-| `rhythm_ai_provider` | 节奏层 provider ID |
-| `rhythm_ai_provider_fallbacks` | 节奏层 fallback 列表 |
-| `narrative_ai_provider` | 文案层 provider ID |
-| `narrative_ai_provider_fallbacks` | 文案层 fallback 列表 |
-| `webui_port` | WebUI 端口 |
+密钥只存在服务端环境变量中，不会下发到浏览器、不写日志。玩家的魔搭令牌同样只在服务端内存里，按 `trpg_session` cookie 注入。
+
+### 环境变量
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `PROVIDER_BASE_URL` / `PROVIDER_API_KEY` / `PROVIDER_MODEL` | — | 主办方网关（OpenAI 兼容） |
+| `PROVIDER_FALLBACK_MODEL` | 空 | 同一网关上的备用模型/路由组，主组报错时切换 |
+| `TCOAI_GATEWAY_CONCURRENCY` | `5` | 网关模式同时进行的模型调用上限（超出排队）；魔搭登录玩家不占名额 |
+| `TCOAI_GATEWAY_LIMITS` | `1` | `0` 关闭网关模式的全部额度限制（仅本地开发） |
+| `TCOAI_DAILY_GAMES_PER_PLAYER` | `1` | 每人每天局数（cookie 与 IP 各记一份，任一用完即拦） |
+| `TCOAI_DAILY_GAME_CAP` | `0`（不限） | **全站每日总局数**。cookie/IP 都可被刻意绕过，这才是真正的费用上限，公开部署务必设置 |
+| `TCOAI_ROUND_LIMIT` | `20` | 网关模式每局轮数上限；最后一轮由主持人收束成结尾并进入结局 |
+| `TCOAI_QUOTA_FILE` | `data/gateway_quota.json` | 额度计数文件（按北京时间每日重置） |
+| `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` / `STUDIO_HOST` | — | 魔搭创空间 OAuth；未配置时登录入口返回 503 |
+| `WIRING_PORT` / `WIRING_ENGINE_PORT` | `8900` / `8901` | 前台端口 / 引擎内部端口 |
+| `TCOAI_ENGINE_ROOT` / `TCOAI_H5_ROOT` | 仓库根 / `h5/` | 非标准目录布局时覆盖 |
 
 ## 验证
 
@@ -76,13 +93,13 @@ python tools/check_engine.py
 
 ```text
 the_call_of_ai/
-├── main.py                    插件入口与回合编排
+├── main.py                    回合编排
 ├── metadata.yaml
 ├── requirements.txt
 ├── engine.lock                内核哈希锁
 ├── ai_prompts.json
 ├── theatrical_parser.py
-├── ai_layers/                 规则 / 节奏 / 文案 / 合并层与 provider
+├── ai_layers/                 一层主持人 unified_ai、结局文案层与 provider
 ├── game_state/
 │   ├── registry.py            七类注册器与 RuntimeContext
 │   ├── module_loader.py       模组加载与校验
@@ -98,18 +115,17 @@ the_call_of_ai/
 │   └── builtin/               内置能力与 CATALOG.md
 ├── extensions/
 │   ├── README.md              扩展开发接口
-│   └── tide/                  潮汐灯塔示例扩展
+│   └── tide/                  示例扩展（配套模组已隔离到 attic/）
 ├── modules/
 │   ├── README.md              新模组 schema 与玩法参考
-│   ├── default_module.json    《门缝》
-│   └── tide_lighthouse.json   《潮汐灯塔》
-├── webui/                     Quart 后端与前端
-├── tools/
-│   ├── check_engine.py
-│   ├── validate_modules.py
-│   ├── smoke/                 冒烟测试
-│   └── module-editor/         模组地图视觉编辑器
-└── docs/
+│   └── default_module.json    《门缝》
+├── h5/                        比赛版 H5 前端与启动器 launcher.py
+├── webui/                     Quart 后端（API）与旧版调试前端
+└── tools/
+    ├── check_engine.py
+    ├── validate_modules.py
+    ├── smoke/                 冒烟测试
+    └── module-editor/         模组地图视觉编辑器
 ```
 
 ## 文档
@@ -119,7 +135,6 @@ the_call_of_ai/
 - 扩展开发接口：[extensions/README.md](./extensions/README.md)
 - 内置能力契约：[game_state/builtin/CATALOG.md](./game_state/builtin/CATALOG.md)
 - 引擎与模组分离约定：[AGENTS.md](./AGENTS.md)
-- 系统现状梳理（历史快照）：[docs/system-status-2026-11-17.md](./docs/system-status-2026-11-17.md)
 
 ## 许可证
 

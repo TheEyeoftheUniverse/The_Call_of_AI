@@ -407,3 +407,100 @@ def apply_rule_overlay(overlay: dict, proposals: list[dict], module_data: dict) 
         ledger.append({"name": name, "accepted": True, "scope": p.get("scope")})
     return new_overlay, ledger
 
+
+
+# ---------------------------------------------------------------------------
+# 一层模式的骰子：程序先掷，模型按骰点写正文，程序再独立裁定成败（不信模型自报）
+# ---------------------------------------------------------------------------
+def _sancheck_spec_for(name: str, module_data: dict) -> str:
+    for section in ("objects", "threat_entities", "locations"):
+        entry = ((module_data or {}).get(section) or {}).get(name)
+        if isinstance(entry, dict) and entry.get("sancheck"):
+            return str(entry["sancheck"])
+    return ""
+
+
+def sancheck_candidates(game_state: dict, module_data: dict) -> list[dict]:
+    """当前场景内、尚未触发过的 SAN 检定来源（物品 / 在场威胁 / 地点本身）。"""
+    from ..game_state.location_context import get_present_threats_for_location
+
+    loc = str((game_state or {}).get("current_location") or "")
+    triggered = set(((game_state or {}).get("world_state") or {}).get("triggered_sanchecks") or [])
+    names = [
+        name for name, obj in ((module_data or {}).get("objects") or {}).items()
+        if isinstance(obj, dict) and obj.get("location") == loc
+    ]
+    names += list(get_present_threats_for_location(game_state, module_data, loc))
+    names.append(loc)
+    out = []
+    for name in names:
+        spec = _sancheck_spec_for(name, module_data)
+        if spec and name not in triggered:
+            out.append({"source": name, "spec": spec})
+    return out
+
+
+def resolve_unified_dice(judgment: dict, game_state: dict, module_data: dict, dice: dict) -> dict:
+    """按预掷骰点裁定本轮技能检定与 SAN 检定。
+
+    返回 {"rule_result": {...}, "sancheck_result": {...}|None, "mismatch": str}；
+    mismatch 非空表示模型在判定块里自报的成败与程序裁定不一致（调用方据此整轮重写）。
+    """
+    from ..game_state import coc_rules
+    from ..game_state.character_card import get_check_value
+
+    judgment = judgment if isinstance(judgment, dict) else {}
+    player = (game_state or {}).get("player") or {}
+    mismatch = []
+
+    check = judgment.get("check") if isinstance(judgment.get("check"), dict) else {}
+    skill = str(check.get("skill") or "").strip()
+    difficulty = coc_rules.normalize_difficulty(
+        {"regular": "普通", "hard": "困难", "extreme": "极难", "none": "无需判定"}.get(
+            str(check.get("difficulty") or "").strip().lower(), check.get("difficulty")
+        ),
+        empty=coc_rules.DIFFICULTY_NONE,
+    )
+    if check.get("required") and skill and difficulty != coc_rules.DIFFICULTY_NONE:
+        value = get_check_value(skill, player)
+        threshold = coc_rules.get_threshold(value, difficulty)
+        roll = int(dice["d100"])
+        success = roll <= threshold
+        crit_s, crit_f = roll <= 5, roll >= 96
+        rule_result = {
+            "check_type": "skill_check",
+            "skill": skill,
+            "difficulty": difficulty,
+            "player_skill": value,
+            "threshold": threshold,
+            "roll": roll,
+            "success": success,
+            "critical_success": crit_s,
+            "critical_failure": crit_f,
+            "result_description": coc_rules.describe_result(success, crit_s, crit_f),
+        }
+        claimed = str(check.get("outcome") or "").strip().lower()
+        if claimed in ("success", "failure") and (claimed == "success") != success:
+            mismatch.append(f"{skill}{difficulty}检定 骰{roll}/阈值{threshold} 应为{'成功' if success else '失败'}，判定块写了{claimed}")
+    else:
+        rule_result = {"check_type": None, "success": True, "result_description": "无需检定"}
+
+    sancheck_result = None
+    source = str(judgment.get("sancheck_source") or "").strip()
+    if source:
+        allowed = {c["source"]: c["spec"] for c in sancheck_candidates(game_state, module_data)}
+        if source in allowed:
+            roll = int(dice["san_d100"])
+            threshold = int(player.get("san") or 0)
+            success = roll <= threshold
+            ok_loss, fail_loss = coc_rules.parse_sancheck_spec(allowed[source])
+            sancheck_result = {
+                "check_type": "sancheck",
+                "sancheck_spec": allowed[source],
+                "entity_name": source,
+                "threshold": threshold,
+                "roll": roll,
+                "success": success,
+                "san_loss": ok_loss if success else fail_loss,
+            }
+    return {"rule_result": rule_result, "sancheck_result": sancheck_result, "mismatch": "；".join(mismatch)}

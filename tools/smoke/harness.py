@@ -100,7 +100,8 @@ UNIFIED_JUDGMENT = {
 }
 
 UNIFIED_REVIEW_KEYS = (
-    "fact_consistency", "judgment_compliance", "repetition", "knowledge_boundary", "finalize",
+    "fact_consistency", "judgment_compliance", "script_fidelity", "info_control",
+    "repetition", "knowledge_boundary", "finalize",
 )
 
 

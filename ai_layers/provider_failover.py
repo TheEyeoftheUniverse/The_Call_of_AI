@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import logging
 from dataclasses import dataclass
 from typing import Any, Iterable
@@ -31,12 +32,20 @@ class CustomOpenAIProvider:
                 content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
             messages.append({"role": role, "content": content})
 
+        if messages[-1]["role"] != "user":
+            # 部分 OpenAI 兼容上游（如 TokenHarbor）要求最后一条必须是 user：单条提示词按 user 发送
+            if len(messages) == 1:
+                messages[0]["role"] = "user"
+            else:
+                messages.append({"role": "user", "content": "请按上述要求输出。"})
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(
                 f"{self.base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 json={"model": self.model, "messages": messages},
             )
+            if resp.status_code >= 400:
+                logger.error("[provider] HTTP %s from %s: %s", resp.status_code, self.model, resp.text[:500])
             resp.raise_for_status()
             data = resp.json()
             text = data["choices"][0]["message"]["content"]
@@ -50,7 +59,8 @@ class CustomOpenAIProvider:
 # 限制同时进行的 AI 请求数，防止多玩家并发时触发 429 风暴。
 # 延迟初始化以确保在 asyncio 事件循环启动后再创建 Semaphore。
 _global_semaphore: asyncio.Semaphore | None = None
-_GLOBAL_CONCURRENCY = 6
+# 服务端预置 provider（主办方网关）的并发上限；玩家自带 key 的调用不占用这个名额
+_GLOBAL_CONCURRENCY = int(os.environ.get("TCOAI_GATEWAY_CONCURRENCY") or 5)
 
 
 def _get_semaphore() -> asyncio.Semaphore:
@@ -211,26 +221,25 @@ async def text_chat_with_fallback(
             model=custom_api["model"],
         )
         logger.info("[%s] Using player custom API: %s / %s", trace_label, custom_api["base_url"], custom_api["model"])
-        async with _get_semaphore():
-            response = await custom_provider.text_chat(prompt=prompt, contexts=contexts)
-            response_text = response.completion_text
-            return ProviderCallOutcome(
-                response=response,
-                provider=custom_provider,
-                metrics={
-                    "provider_id": "custom",
-                    "configured_model": custom_api["model"],
-                    "actual_model": custom_api["model"],
-                    "model_display": f"自定义 / {custom_api['model']}",
-                    "attempts": [{"provider_id": "custom", "status": "success", "message": "ok",
-                                  "model_display": f"自定义 / {custom_api['model']}",
-                                  "index": 1, "total": 1}],
-                    "attempt_count": 1,
-                    "candidate_count": 1,
-                    "fallback_used": False,
-                    "selected_attempt_index": 1,
-                },
-            )
+        response = await custom_provider.text_chat(prompt=prompt, contexts=contexts)
+        response_text = response.completion_text
+        return ProviderCallOutcome(
+            response=response,
+            provider=custom_provider,
+            metrics={
+                "provider_id": "custom",
+                "configured_model": custom_api["model"],
+                "actual_model": custom_api["model"],
+                "model_display": f"自定义 / {custom_api['model']}",
+                "attempts": [{"provider_id": "custom", "status": "success", "message": "ok",
+                              "model_display": f"自定义 / {custom_api['model']}",
+                              "index": 1, "total": 1}],
+                "attempt_count": 1,
+                "candidate_count": 1,
+                "fallback_used": False,
+                "selected_attempt_index": 1,
+            },
+        )
 
     candidate_ids = normalize_provider_candidates(primary_provider_id, fallback_provider_ids)
     attempts: list[dict] = []
