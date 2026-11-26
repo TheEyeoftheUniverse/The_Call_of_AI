@@ -18,6 +18,11 @@ DEFAULT_TEXTS: Dict[str, str] = {
     "investigation_report_ack": "先向玩家完整交付调查报告",
     "investigation_report_strategy": "本轮必须先完整交付调查报告，再简短说明这是独立调查后确认出的出口信息。 调查报告内容如下：{report}",
     "investigation_report_goal": "完整交付调查报告并指出新的脱离路线",
+    "trial_end_title": "试玩结束",
+    "trial_end_overlay": (
+        "免费试玩的轮数用完了。明天额度刷新后可以再来一局；"
+        "也可以在设置里接入你自己的模型接口，或登录魔搭用自己的额度，不限轮数重新开始。"
+    ),
 }
 
 

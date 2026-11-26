@@ -189,7 +189,9 @@ class UnifiedAI:
 - npc_attitude_updates: {{"NPC名": {{"trust_tier": ..., "attitude_note": ...}}}}，按人物资料里的信任规则判
 - trust_change_reasons: {{"NPC名": [信任加分规则里的键名, ...]}}；只填本轮玩家言行确实满足的规则键，没有就 {{}}；信任数值由程序累计，正文里 NPC 的态度只能按「当前信任档」写，不得提前亲近或提前答应信任门槛以上的事
 - preset_trigger_matches: 数组，元素 {{"preset_id": ..., "trigger_description": ...}}，只许引用主持人专用信息里列出的预设任务；是否满足要求由程序判定
-- input_type 为 "move" 表示玩家本轮要离开当前地点去相邻地点：normalized_action.location 填目标地点键，正文只写到动身为止（程序会接着处理移动与到达）
+- input_type 为 "move" 表示玩家本轮要离开当前地点：normalized_action.location 必须是「当前可直接前往」里的地点键（要去更远处时先填途经的第一个地点）。
+  此时正文只写离开与路上的一两句，到达目的地即停笔：不写目的地里的人说话、声音回应或新发现（程序会接上模组为该地点写好的到达文本）。
+  想去的地方不在列表里时不要写 move，正文写他尝试却没能过去。
 - companion_commands: 数组，元素 {{"npc_name": ..., "command": "follow"|"wait"|"search"|"return"}}
 - direction: {{"focus_npc": ..., "dialogue_act": {dialogue_acts}, "response_strategy": ..., "must_respond_points": [...], "knowledge_boundary": ...}}
 - threat_entity_judgment: {{"entity_id": ..., "active": bool, "advance": ..., "presentation": ..., "condition_ref": ...}}；无威胁相关时为 null
@@ -476,6 +478,7 @@ class UnifiedAI:
             [
                 f"move_check={self._compact_json(pre['move_check'])}",
                 f"movement_note={pre.get('movement_note') or ''}",
+                f"当前可直接前往（移动目标只能从这里选）={self._compact_json(pre.get('available_moves') or [])}",
                 f"pursuit_activated={self._compact_json(pre['pursuit_activated'])}",
                 f"preset_progress={self._compact_json(pre['preset_progress'])}",
                 f"cross_wall={self._compact_json(pre['cross_wall'])}",

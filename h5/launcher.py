@@ -30,6 +30,7 @@ import hashlib
 import hmac
 import http.client
 import importlib
+import ipaddress
 import json
 import mimetypes
 import os
@@ -193,43 +194,54 @@ def _exchange_code(code: str, redirect_uri: str) -> str:
     return access_token
 
 
-def _inject_merge_mode(body: bytes) -> bytes:
-    """强制写入服务端选定的回合模式，忽略前端自带值。"""
-    try:
-        payload = json.loads(body.decode("utf-8"))
-    except Exception:
-        return body
-    if not isinstance(payload, dict):
-        return body
-    payload["merge_mode"] = MERGE_MODE
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+def _validated_byok(custom_api) -> dict:
+    """玩家自带的 OpenAI 兼容接口：只放行解析到公网地址的 https，防止借服务端访问内网。"""
+    entry = custom_api.get("unified") if isinstance(custom_api, dict) and isinstance(custom_api.get("unified"), dict) else custom_api
+    if not isinstance(entry, dict):
+        return {}
+    base_url = str(entry.get("base_url") or "").strip().rstrip("/")
+    api_key = str(entry.get("api_key") or "").strip()
+    model = str(entry.get("model") or "").strip()
+    parts = urlsplit(base_url)
+    if not (api_key and model and parts.hostname) or (parts.scheme != "https" and not BYOK_ALLOW_PRIVATE):
+        return {}
+    if not BYOK_ALLOW_PRIVATE:
+        try:
+            infos = socket.getaddrinfo(parts.hostname, parts.port or 443)
+        except OSError:
+            return {}
+        if not infos or any(not ipaddress.ip_address(info[4][0]).is_global for info in infos):
+            return {}
+    return {"unified": {"base_url": base_url, "api_key": api_key, "model": model}}
 
 
-def _inject_custom_api(body: bytes, session_key: str) -> bytes:
-    """按会话注入 custom_api（玩家自己的魔粒）。
+def _prepare_engine_body(body: bytes, session_key: str, is_action: bool) -> tuple:
+    """改写 /start|/action|/retry 请求体，返回 (新 body, 是否走主办方网关额度)。
 
-    - 请求自带的 custom_api 一律丢弃；当前会话有 OAuth 令牌时注入服务端持有的那份；
-    - 请求体不是 JSON / 解析失败 / 不是 dict → 原样返回。
+    - 请求自带 custom_api 只在通过 _validated_byok 时保留；否则有魔搭登录令牌就注入令牌；
+    - 回合请求强制一层模式；走主办方网关的回合写入 round_limit（前端自带值不采信）。
     """
     try:
         payload = json.loads(body.decode("utf-8"))
     except Exception:
-        return body
+        payload = None
     if not isinstance(payload, dict):
-        return body
-    # 前端自带的 custom_api 一律丢弃：否则任何人都能让服务端替他请求任意地址
-    payload.pop("custom_api", None)
+        return body, GATEWAY_LIMITS and not _token_for(session_key)
+    byok = _validated_byok(payload.pop("custom_api", None))
     access_token = _token_for(session_key)
-    if not access_token:
-        return json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    payload["custom_api"] = {
-        "oauth": {
-            "base_url": OAUTH_INJECT_BASE_URL,
-            "api_key": access_token,
-            "model": OAUTH_INJECT_MODEL,
+    if byok:
+        payload["custom_api"] = byok
+    elif access_token:
+        payload["custom_api"] = {
+            "oauth": {"base_url": OAUTH_INJECT_BASE_URL, "api_key": access_token, "model": OAUTH_INJECT_MODEL}
         }
-    }
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    limited = GATEWAY_LIMITS and not payload.get("custom_api")
+    payload.pop("round_limit", None)
+    if is_action:
+        payload["merge_mode"] = True
+        if limited:
+            payload["round_limit"] = ROUND_LIMIT
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8"), limited
 
 
 # ── 主办方网关模式的体验额度（玩家用魔搭登录走自己额度时不受限）──────────
@@ -238,7 +250,9 @@ def _inject_custom_api(body: bytes, session_key: str) -> bytes:
 GATEWAY_LIMITS = (os.environ.get("TCOAI_GATEWAY_LIMITS") or "1").strip() not in ("0", "false", "no")
 DAILY_GAMES_PER_PLAYER = int(os.environ.get("TCOAI_DAILY_GAMES_PER_PLAYER") or 1)
 DAILY_GAME_CAP = int(os.environ.get("TCOAI_DAILY_GAME_CAP") or 0)  # 0 = 不设全站上限
-ROUND_LIMIT = int(os.environ.get("TCOAI_ROUND_LIMIT") or 20)
+ROUND_LIMIT = int(os.environ.get("TCOAI_ROUND_LIMIT") or 10)
+# 本地开发才设为 1：允许自带接口指向 http / 内网地址
+BYOK_ALLOW_PRIVATE = (os.environ.get("TCOAI_BYOK_ALLOW_PRIVATE") or "0").strip() in ("1", "true", "yes")
 QUOTA_FILE = os.environ.get("TCOAI_QUOTA_FILE") or os.path.join(ENGINE_ROOT, "data", "gateway_quota.json")
 _quota_lock = threading.Lock()
 
@@ -271,9 +285,9 @@ def _quota_block_reason(keys: list) -> str:
     with _quota_lock:
         data = _load_quota()
     if DAILY_GAME_CAP and data["total"] >= DAILY_GAME_CAP:
-        return "今天的免费体验名额已经发完了，明天再来吧；也可以登录魔搭账号，用你自己的额度继续玩，不限次数。"
+        return "今天的免费试玩名额已经发完了。可以明天再来；也可以在设置里接入你自己的模型接口，或登录魔搭用自己的额度，不限局数与轮数。"
     if any(data["players"].get(k, 0) >= DAILY_GAMES_PER_PLAYER for k in keys):
-        return f"免费体验每人每天 {DAILY_GAMES_PER_PLAYER} 局，你今天的次数已经用完了；登录魔搭账号后可用你自己的额度继续玩，不限次数。"
+        return f"免费试玩每人每天 {DAILY_GAMES_PER_PLAYER} 局，今天的次数已经用完了。可以明天再来；也可以在设置里接入你自己的模型接口，或登录魔搭用自己的额度，不限局数与轮数。"
     return ""
 
 
@@ -284,20 +298,6 @@ def _quota_record(keys: list) -> None:
         for k in keys:
             data["players"][k] = data["players"].get(k, 0) + 1
         _save_quota(data)
-
-
-def _apply_round_limit(body: bytes, limited: bool) -> bytes:
-    """网关模式写入 round_limit；自带额度的玩家删掉它（前端自带的值一律不采信）。"""
-    try:
-        payload = json.loads(body.decode("utf-8"))
-    except Exception:
-        return body
-    if not isinstance(payload, dict):
-        return body
-    payload.pop("round_limit", None)
-    if limited:
-        payload["round_limit"] = ROUND_LIMIT
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
 FRONTEND_PORT = int(os.environ.get("WIRING_PORT") or 8900)
@@ -604,33 +604,18 @@ class FrontendHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length > 0 else None
 
-        # OAuth 注入：POST /trpg/api/start|action 且当前会话有 token 时，
-        # 给请求体补 custom_api（玩家自己的魔粒）。非 JSON/解析失败原样转发。
+        # 回合与开局请求：自带接口校验 / 魔搭令牌注入 / 一层模式 / 试玩轮数（见 _prepare_engine_body）
         split = urlsplit(self.path)
-        if (
-            self.command == "POST"
-            and split.path in ("/trpg/api/start", "/trpg/api/action", "/trpg/api/retry")
-            and body
-        ):
-            session_key = self._cookie_value(COOKIE_NAME)
-            body = _inject_custom_api(body, session_key)
-        if (
-            self.command == "POST"
-            and split.path in ("/trpg/api/action", "/trpg/api/retry")
-            and body
-        ):
-            body = _inject_merge_mode(body)
         session_key = self._cookie_value(COOKIE_NAME)
-        limited = GATEWAY_LIMITS and not _token_for(session_key)
-        if self.command == "POST" and split.path in ("/trpg/api/action", "/trpg/api/retry") and body:
-            body = _apply_round_limit(body, limited)
         quota_keys = []
-        if limited and self.command == "POST" and split.path == "/trpg/api/start":
-            quota_keys = [f"cookie:{session_key}", f"ip:{self._client_ip()}"]
-            reason = _quota_block_reason(quota_keys)
-            if reason:
-                self._send_json(429, {"error": reason})
-                return
+        if self.command == "POST" and split.path in ("/trpg/api/start", "/trpg/api/action", "/trpg/api/retry") and body:
+            body, limited = _prepare_engine_body(body, session_key, is_action=split.path != "/trpg/api/start")
+            if limited and split.path == "/trpg/api/start":
+                quota_keys = [f"cookie:{session_key}", f"ip:{self._client_ip()}"]
+                reason = _quota_block_reason(quota_keys)
+                if reason:
+                    self._send_json(429, {"error": reason, "quota_exhausted": True})
+                    return
 
         headers = {}
         for key, value in self.headers.items():

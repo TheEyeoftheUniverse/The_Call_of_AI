@@ -1726,6 +1726,14 @@ class SessionManager:
         if not ending_id:
             return {}
         ending_data = self._get_ending_config(state, ending_id)
+        if ending_id == "round_limit" and not ending_data:
+            # 主办方额度的试玩轮数用尽：引擎内置结局，文案可由模组 texts 覆盖
+            return {
+                "display_name": get_text(state.get("module_data"), "trial_end_title"),
+                "overlay_text": get_text(state.get("module_data"), "trial_end_overlay"),
+                "allow_epilogue": False,
+                "trial_end": True,
+            }
         return {
             "display_name": ending_data.get("display_name", "结局"),
             "overlay_text": ending_data.get("overlay_text", "你的冒险到此结束了。"),

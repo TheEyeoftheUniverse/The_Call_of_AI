@@ -618,7 +618,7 @@ class TheCallOfAIPlugin:
             else:
                 self._finish_progress_step(session_id, sk, step_cache.get("metrics", {}), "已缓存")
 
-    async def _process_action_core(self, session_id: str, player_input: str, history: list, move_to: str = None, retry_from: str = None, custom_api: dict | None = None, merge_mode: bool = False, round_limit: int = 0, allow_text_move: bool = True) -> dict:
+    async def _process_action_core(self, session_id: str, player_input: str, history: list, move_to: str = None, retry_from: str = None, custom_api: dict | None = None, merge_mode: bool = False, round_limit: int = 0) -> dict:
         """核心三层AI处理，返回结构化结果。可被 AstrBot 消息处理和 WebUI API 共同调用。
 
         retry_from: 重试起点。None=正常执行, "rule"=从规则AI重试, "rhythm"=从节奏AI重试, "narrative"=从文案AI重试
@@ -707,6 +707,7 @@ class TheCallOfAIPlugin:
                 program_prepass = {
                     "move_check": move_check_result or {},
                     "movement_note": move_movement_note or "",
+                    "available_moves": sorted(self.session_manager._get_available_moves(session_id)),
                     "pursuit_activated": pursuit_activation,
                     "state_snapshot": state_snapshot,
                     "dice": unified_dice,
@@ -776,34 +777,6 @@ class TheCallOfAIPlugin:
                 except Exception:
                     logger.debug("[The Call of AI] 一层模式进度步骤收尾失败（忽略）")
 
-                judgment_for_move = result.get("judgment") if isinstance(result.get("judgment"), dict) else {}
-                _move_loc = str(((judgment_for_move.get("normalized_action") or {}) if isinstance(judgment_for_move.get("normalized_action"), dict) else {}).get("location") or "").strip()
-                if (
-                    allow_text_move
-                    and not move_to
-                    and judgment_for_move.get("input_type") == "move"
-                    and _move_loc
-                    and _move_loc != state.get("current_location")
-                    and _move_loc in ((module_data or {}).get("locations") or {})
-                ):
-                    if _move_loc in self.session_manager._get_available_moves(session_id):
-                        # 文字移动：与点地图同一条路径（守门/闪避检定/初遇/到场叙述），本次正文作废
-                        logger.info(f"[The Call of AI] 一层模式文字移动 → {_move_loc}，按地图移动重跑本轮")
-                        return await self._process_action_core(
-                            session_id, player_input, history, move_to=_move_loc,
-                            custom_api=custom_api, merge_mode=True, round_limit=round_limit,
-                        )
-                    # 去不了（不相邻/门锁着/被隐藏）：让主持人把「尝试却没能过去」写进正文，不再判移动
-                    _loc_name = ((module_data.get("locations") or {}).get(_move_loc) or {}).get("name", _move_loc)
-                    logger.info(f"[The Call of AI] 一层模式文字移动 → {_move_loc} 不可达，重写为未能前往")
-                    return await self._process_action_core(
-                        session_id,
-                        f"{player_input}\n（程序：玩家想去的「{_loc_name}」此刻去不了——不相邻、门锁着或路被挡住。"
-                        "正文写他尝试却没能过去；input_type 不要写 move。）",
-                        history, custom_api=custom_api, merge_mode=True, round_limit=round_limit,
-                        allow_text_move=False,
-                    )
-
                 hard_changes = {}
                 _dropped = []
                 if result.get("ok"):
@@ -812,6 +785,31 @@ class TheCallOfAIPlugin:
                         hard_changes = {}
                 final_text = result.get("final_text") or ""
                 logger.info(f"[The Call of AI] 一层模式结果: ok={result.get('ok')} dropped={_dropped}")
+                # 文字移动：正文只写到动身，程序执行移动并接上模组的到达文本（同一次调用，不重跑模型）
+                _judgment = result.get("judgment") if isinstance(result.get("judgment"), dict) else {}
+                _norm = _judgment.get("normalized_action") if isinstance(_judgment.get("normalized_action"), dict) else {}
+                _move_loc = str(_norm.get("location") or "").strip()
+                if (
+                    not move_to
+                    and _judgment.get("input_type") == "move"
+                    and _move_loc in program_prepass["available_moves"]
+                ):
+                    move_result = self.session_manager.move_player(session_id, _move_loc)
+                    logger.info(f"[The Call of AI] 一层模式文字移动 → {_move_loc}: success={move_result.get('success')}")
+                    if move_result.get("success"):
+                        move_to = _move_loc
+                        move_check_result = move_result.get("check_result") or move_check_result
+                        # 只接模组专门写的首次进入文本；普通到达由主持人正文自己带过
+                        arrival = str(move_result.get("first_entry_narrative") or "").strip()
+                        pursuit_activation = self._merge_world_changes(
+                            pursuit_activation,
+                            self.session_manager.evaluate_pursuit_activation(session_id, target_location=_move_loc),
+                        )
+                    else:
+                        arrival = str(move_result.get("message") or "").strip()
+                    if arrival:
+                        final_text = f"{final_text}\n\n{arrival}".strip()
+                    state = self.session_manager.get_session(session_id)
                 _j = result.get("judgment") or {}
                 logger.info(
                     "[The Call of AI] 一层判定: input_type=%s action=%s check=%s trust=%s presets=%s",
@@ -1017,6 +1015,7 @@ class TheCallOfAIPlugin:
                     self.session_manager.trigger_ending(session_id, "round_limit")
                     # 结局正文就是主持人本轮写的收束段落（模组没有为额度上限写硬编码结局）
                     self.session_manager.get_session(session_id)["world_state"]["flags"]["ending_hardcoded_text"] = final_text
+                    self.session_manager.conclude_ending(session_id)  # 试玩结束不进结局叙述阶段，直接收局
                     ending = {"ending_id": "round_limit", "text": final_text}
                 if ending:
                     self._skip_progress_step(session_id, "narrative", "结局触发，跳过文案AI")
