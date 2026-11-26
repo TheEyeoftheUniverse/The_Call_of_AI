@@ -1,8 +1,12 @@
 # The Call of AI
 
-The Call of AI 是一个运行在 [AstrBot](https://github.com/AstrBotDevs/AstrBot) 上的 COC 风格 TRPG 插件，面向开放探索、NPC 协作、威胁追逐和动态叙事。
+The Call of AI 是一个独立运行的 COC 风格 TRPG 引擎，面向开放探索、NPC 协作、威胁追逐和动态叙事。
 
 当前版本：`v4.0.0`
+
+## 项目来源
+
+本项目最初基于 Soulter/helloworld 模板脚手架创建，现已完全独立：AstrBot 依赖已全部移除，引擎以独立形态运行。本仓库即本项目的唯一上游与官方仓库；旧的 fork 仓库（The-Call-of-AI）仅作历史存档，不再更新。
 
 ## 当前架构
 
