@@ -60,10 +60,32 @@
   pointer-events: auto;
   cursor: pointer;
   color: inherit;
-  transition: filter 120ms ease;
+  transition: filter 150ms ease, transform 150ms ease, opacity 150ms ease;
+}
+/* 统一按钮反馈（需求 3）：悬停微亮 + 轻抬，按下轻缩 + 微暗；阴影随之收紧。
+   只动 filter/transform/box-shadow，不动布局。克苏鲁羊皮纸风：克制、无发光。 */
+.pv-btn:hover {
+  filter: brightness(1.08) drop-shadow(0 4px 8px rgba(18, 10, 4, 0.45));
+  transform: translateY(-1px);
 }
 .pv-btn:active {
-  filter: brightness(1.06);
+  filter: brightness(0.92);
+  transform: scale(0.97);
+  transition-duration: 120ms;
+}
+/* 带阴影的钮按下时阴影收紧，避免「浮空感」突变 */
+.pv-btn.pv-shadow:active,
+.pv-layer.pv-shadow.pv-btn:active {
+  filter: brightness(0.92) drop-shadow(0 2px 4px rgba(18, 10, 4, 0.5));
+}
+.pv-btn:disabled {
+  cursor: not-allowed;
+  filter: saturate(0.6) brightness(0.82);
+  transform: none;
+}
+.pv-btn:disabled:hover {
+  filter: saturate(0.6) brightness(0.82);
+  transform: none;
 }
 .pv-btn:focus-visible {
   outline: 2px solid #e9c677;
@@ -115,6 +137,13 @@
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+  /* 与静态背景互切时的淡入/淡出（需求 1）：起播从透明淡入 700ms，
+     结束前由 pages.js 提前挂 is-fading 淡出，收在静态背景上无跳变 */
+  opacity: 1;
+  transition: opacity 700ms ease;
+}
+.pv-video.is-fading {
+  opacity: 0;
 }
 
 /* ------------------------------------------------------------- 弹窗与蒙层 */
@@ -127,6 +156,29 @@
 .pv-modal.is-open {
   display: block;
   pointer-events: auto;
+  animation: pv-modal-in 180ms ease-out;
+}
+/* persistent 弹窗关闭：先淡出（pages.js 等 MODAL_CLOSE_MS 后再摘 is-open） */
+.pv-modal.is-open.is-closing {
+  animation: pv-modal-out 180ms ease-in forwards;
+  pointer-events: none;
+}
+@keyframes pv-modal-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes pv-modal-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+.pv-modal.is-open .pv-layer,
+.pv-modal.is-open .pv-text,
+.pv-modal.is-open .pv-modal-body {
+  animation: pv-modal-raise 180ms ease-out;
+}
+@keyframes pv-modal-raise {
+  from { transform: scale(0.965); }
+  to   { transform: scale(1); }
 }
 .pv-scrim {
   position: absolute;
@@ -168,6 +220,12 @@
 }
 
 /* --------------------------------------------------------- 个人信息页 */
+/* 色调校正（需求 4）：user_base_yellow.png 比 settings_base_calibrated.png 明显偏黄
+   （内容区均值 HSL：36.5°/0.42/0.52 vs 30.7°/0.31/0.46）。用一层 CSS filter 把
+   整页色调拉向设置弹窗的暗羊皮纸：降饱和 + 轻微压暗 + 色相回拉，不改原图。 */
+#view-profile {
+  filter: saturate(0.72) brightness(0.94) hue-rotate(-4deg);
+}
 .pv-portrait {
   /* 相框镂空下方暂无立绘：留空层，框体本身完整 */
   background-color: transparent;
@@ -181,6 +239,7 @@
 }
 .pv-cell {
   position: absolute;
+  z-index: 5;   /* 压过 panel 底框（z=2）：九宫格 border-image fill 会盖住无 z 内容 */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -202,9 +261,28 @@
   line-height: 1.1;
   letter-spacing: 0.06em;
   color: #EBD5AC;
+  text-shadow: 0 1px 2px rgba(10, 7, 4, 0.65);
+}
+/* 持有物格底部的物品名标签：真实物品名，暗底描边小字条 */
+.pv-item-label {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 2.2cqw;
+  letter-spacing: 0.06em;
+  color: #EBD5AC;
+  text-shadow: 0 1px 2px rgba(10, 7, 4, 0.7);
+  background: rgba(16, 11, 6, 0.55);
+  border-radius: 0.4cqw;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .pv-large-inner {
   position: absolute;
+  z-index: 5;   /* 压过 panel 底框（z=2）：九宫格 border-image 的 fill 部分会盖住无 z 的内容 */
   color: #D8BE94;
   font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
   font-size: 3cqw;
@@ -242,4 +320,199 @@
 .pv-scroll::-webkit-scrollbar-thumb {
   background: rgba(216, 190, 148, 0.55);
   border-radius: 999px;
+}
+
+/* ------------------------------------------------- §6 主页角色卡弹窗 */
+/* 通用弹窗正文上的卡片排版：深棕墨字（与设置弹窗正文同色），属性两列网格 */
+.pv-card-list {
+  display: block;
+}
+.pv-card-list p {
+  margin: 0 0 0.5em;
+}
+.pv-card-name {
+  font-size: 3.2cqw;
+  letter-spacing: 0.06em;
+  color: #2B1D12;
+}
+.pv-card-attrs {
+  font-size: 2.5cqw;
+  line-height: 1.6;
+  color: #2B1D12;
+}
+.pv-card-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.2em 2cqw;
+  margin: 0 0 0.5em;
+}
+.pv-card-grid span {
+  font-size: 2.5cqw;
+  letter-spacing: 0.04em;
+  color: #2B1D12;
+  white-space: nowrap;
+}
+.pv-card-hint {
+  font-size: 2.8cqw;
+  color: #6b4a26;
+}
+.pv-card-actions {
+  display: flex;
+  gap: 2cqw;
+  margin-top: 1em;
+}
+/* 角色卡/设置页通用小按钮：羊皮纸描边 + 暗底，悬停微亮、按下微缩（同 .pv-btn 反馈） */
+.pv-card-btn,
+.pv-api-btn {
+  appearance: none;
+  padding: 0.7cqw 2.6cqw;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 2.8cqw;
+  letter-spacing: 0.08em;
+  color: #EBD5AC;
+  background: rgba(24, 16, 9, 0.66);
+  border: 1px solid rgba(203, 179, 139, 0.55);
+  border-radius: 0.6cqw;
+  cursor: pointer;
+}
+.pv-card-btn:hover,
+.pv-api-btn:hover {
+  background: rgba(38, 26, 14, 0.78);
+}
+
+/* ------------------------------------- §5.1 设置弹窗双页 / 自定义模型接口 */
+.pv-settings-page {
+  position: absolute;
+  inset: 0;
+}
+/* 主设置页的「自定义模型接口」入口行：文字行 + 悬停微亮，箭头直接写进文案 */
+.pv-settings-entry {
+  display: flex;
+  align-items: center;
+  overflow: visible;
+}
+.pv-settings-entry-label {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 3.4cqw;
+  letter-spacing: 0.08em;
+  color: #2B1D12;
+  white-space: nowrap;
+}
+.pv-settings-entry:hover .pv-settings-entry-label {
+  color: #4a3421;
+}
+/* API 页：标签/说明/提示一律沿用羊皮纸墨色系（与设置弹窗同底） */
+.pv-api-label {
+  display: flex;
+  align-items: center;
+  letter-spacing: 0.06em;
+  color: #2B1D12;
+}
+.pv-api-note {
+  color: rgba(43, 29, 18, 0.9);
+}
+.pv-api-notice {
+  color: #6b4a26;
+}
+.pv-api-field {
+  position: absolute;
+  left: 26%;
+  width: 48%;
+  height: 5.4%;
+  z-index: 3;
+}
+.pv-api-input {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 1.6cqw;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 2.8cqw;
+  color: #2B1D12;
+  background: rgba(255, 244, 220, 0.55);
+  border: 1px solid rgba(90, 62, 34, 0.55);
+  border-radius: 0.5cqw;
+  outline: none;
+}
+.pv-api-input:focus {
+  border-color: rgba(43, 29, 18, 0.85);
+  background: rgba(255, 246, 226, 0.72);
+}
+.pv-api-eye {
+  position: absolute;
+  right: 0.6cqw;
+  top: 50%;
+  width: 3.4cqw;
+  height: 3.4cqw;
+  transform: translateY(-50%);
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: none;
+  background-color: transparent;
+  padding: 0;
+  opacity: 0.75;
+}
+.pv-api-eye.is-showing {
+  opacity: 1;
+}
+.pv-api-actions {
+  position: absolute;
+  left: 27%;
+  top: 70.2%;
+  width: 46%;
+  height: 5%;
+  display: flex;
+  gap: 2cqw;
+  z-index: 3;
+}
+/* 魔搭登录行：说明一行 + 按钮同一行右对齐；行内 wrap 防溢出 */
+.pv-api-oauth-row {
+  position: absolute;
+  left: 27%;
+  top: 35.8%;
+  width: 47%;
+  height: auto;
+  min-height: 6.2%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4cqw 1.6cqw;
+}
+.pv-api-oauth-row .pv-api-note {
+  font-size: 2.5cqw;
+  flex: 1 1 100%;       /* 说明独占一行 */
+  line-height: 1.5;
+}
+.pv-api-oauth-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.6cqw;
+  white-space: nowrap;
+}
+.pv-api-oauth-state {
+  font-size: 2.5cqw;
+  color: #6b4a26;
+}
+.pv-api-oauth-link {
+  font-size: 2.5cqw;
+  color: #6b4a26;
+  text-decoration: underline;
+}
+.pv-api-oauth-login {
+  padding: 0.3cqw 2cqw;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'SimSun', serif;
+  font-size: 2.4cqw;
+  letter-spacing: 0.06em;
+  color: #EBD5AC;
+  background: rgba(43, 29, 18, 0.85);
+  border: 1px solid rgba(203, 179, 139, 0.55);
+  border-radius: 999px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.pv-api-btn {
+  flex: 1;
+  font-size: 3cqw;
+  color: #EBD5AC;
 }

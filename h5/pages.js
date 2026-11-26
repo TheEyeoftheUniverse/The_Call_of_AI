@@ -5,8 +5,8 @@
  * 渲染方式沿用既有 mapping.json 模式：读 spec（运行时来自 index.html 内嵌的
  * application/json 数据块，file:// 下无需 fetch）→ 逐层贴图 → 文本槽填字。
  * 坐标一律取 spec 的 leftPct/topPct/widthPct/heightPct；素材一律 background-size:contain
- * 等比缩放，禁止非等比拉伸。本文件除首页登录状态行（fetch /oauth/status，见
- * agent_notes/oauth-design.md）外不接任何后端接口、不调 /trpg/api。
+ * 等比缩放，禁止非等比拉伸。后端接口只碰 /oauth/status（见 agent_notes/oauth-design.md）
+ * 与 /trpg/api（§6：个人信息页真实状态 + 主页角色卡）；失败一律静默回落占位演示。
  */
 (() => {
   'use strict';
@@ -46,8 +46,6 @@
   const PROFILE_LARGE_PLACEHOLDER = '联调阶段接入真实数据。';
   // TODO(联调)：核心属性与技能数值占位
   const PROFILE_VALUE_PLACEHOLDER = '--';
-  // TODO(联调)：线索占位行
-  const profileCluePlaceholder = (index) => '线索占位 ' + index + '（联调阶段接入）';
   // TODO(联调)：持有物图 ↔ 物品名映射表（包内 4 张示例物品图）
   const ITEM_NAMES = { notebook: '笔记本', watch: '怀表', flashlight: '手电筒', bottle: '药瓶' };
   // TODO(定稿)：spec 未给字号的主页文本槽，字号按槽高推算
@@ -77,6 +75,7 @@
   };
 
   const ZOFF = 10;                     // 弹窗内部图层相对蒙层的 z-index 偏移
+  const MODAL_CLOSE_MS = 180;          // 弹窗淡出过渡时长（与 pages.css .pv-modal 一致）
 
   const SETTINGS_KEY = 'ui-settings';  // 设置偏好 localStorage 键
   const SETTINGS_DEFAULTS = { music: true, sound: true, vibrate: false, reduceHorror: false };
@@ -88,6 +87,24 @@
   };
   const TOGGLE_LABELS = { music: '音乐', sound: '音效', vibrate: '震动', reduceHorror: '弱化恐怖' };
   const HOWTO_KEY = 'seen-howto';      // 玩法说明只弹一次
+  const API_PREFIX = '/trpg/api';      // 引擎同源接口（cookie 会话，见 §6）
+
+  async function api(path, options) {
+    const opt = Object.assign({ credentials: 'same-origin', cache: 'no-store' }, options || {});
+    if (opt.body !== undefined && typeof opt.body !== 'string') {
+      opt.body = JSON.stringify(opt.body);
+      opt.headers = Object.assign({ 'Content-Type': 'application/json' }, opt.headers || {});
+    }
+    let resp;
+    try {
+      resp = await fetch(API_PREFIX + path, opt);
+    } catch (error) {
+      return { ok: false, status: 0, network: true, data: null };   // 离线：调用方回落占位
+    }
+    let data = null;
+    try { data = await resp.json(); } catch (error) { data = null; }
+    return { ok: resp.ok, status: resp.status, network: false, data };
+  }
 
   const screen = document.getElementById('screen');
   const homeView = document.getElementById('view-home');
@@ -239,7 +256,28 @@
   function setView(name) {
     if (VIEWS.indexOf(name) < 0) throw new Error('未知视图：' + name);
     screen.dataset.view = name;
+    if (name === 'home') refreshSaveState();   // 回主页时刷新继续按钮态
+    if (name === 'profile') refreshProfileState();   // 进个人信息页拉最新 /state
     if (name === 'game' && !howtoShown()) showHowTo();
+  }
+
+  // 继续游戏 → POST /resume；失败弹通用弹窗提示并重查存档。成功时不自行切页：
+  // wiring.js 在捕获阶段拦下原 click 自己走 resumeGame（见其 bindHome），
+  // 离线（wiring 未接管）才落到本函数，此时接口多半也不可达，弹窗兜底即可。
+  function resumeGame() {
+    api('/resume', { method: 'POST', body: {} }).then((res) => {
+      if (!res.ok) {
+        const payload = res.data && typeof res.data === 'object' ? res.data : {};
+        openDialog({
+          title: '继续游戏',
+          paragraphs: [String(payload.error || ('恢复存档失败（HTTP ' + res.status + '）'))]
+        });
+        refreshSaveState();
+        return;
+      }
+      // 在线但 wiring 未接管（罕见）：进游戏页，wiring 的 setView 钩子会拉 /state
+      setView('game');
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -253,8 +291,9 @@
     homeView.style.backgroundImage = 'url("' + bgUrl + '")';
     homeView.dataset.asset = bgUrl;
 
-    // 背景视频：倒放往返版（正放+倒放，首尾同帧零跳帧）。挂机节奏（主开发者 2026-11-22 定）：
-    // 播完一趟往返后停在静止帧休息 45–75 秒（随机），再播下一趟；不连续循环。
+    // 背景视频：正放一次 → 淡出停在静态背景 → 休息 20–30 秒（随机）→ 再正放一趟。
+    // 播放前后各做一次透明度淡入/淡出：视频帧与 home_bg.png 在时钟区等处仍有色差，
+    // 直接切会跳变，淡入淡出让每次起播/收播都无突变（主开发者 2026-11-27 定）。
     // poster 与兜底 = 包内 home_bg.png
     const video = make('video', 'pv-video');
     video.muted = true;
@@ -268,8 +307,9 @@
     video.setAttribute('preload', 'auto');
     video.setAttribute('poster', bgUrl);
     video.setAttribute('aria-hidden', 'true');
-    video.src = assetUrl('homepage', 'idle-bg-pingpong.mp4');
+    video.src = assetUrl('homepage', 'idle-bg-h264.mp4');   // H.264：原片 HEVC Main10 在多数桌面浏览器放不了
     video.dataset.asset = video.src;
+    video.classList.add('is-fading');
     // 浏览器不支持该编码（HEVC）时移掉视频层，露出 home_bg.png 兜底背景
     video.addEventListener('error', () => video.remove());
     homeView.append(video);
@@ -278,21 +318,42 @@
       if (promise && typeof promise.catch === 'function') promise.catch(() => {});
     };
     let restTimer = null;
+    let fadeTimer = null;
+    // 淡出在视频自然结束前 ~0.7 秒开始（CSS 过渡 700ms），结束时正好回到静态背景。
+    // 元数据未就绪（duration 还是 NaN）时不排，等 loadeddata 事件里再排。
+    const scheduleFadeOut = () => {
+      if (fadeTimer) clearTimeout(fadeTimer);
+      const duration = video.duration;
+      if (!isFinite(duration) || duration <= 0) return;
+      fadeTimer = setTimeout(() => video.classList.add('is-fading'), Math.max(0, duration - 0.7) * 1000);
+    };
     const scheduleRest = () => {
       if (restTimer) clearTimeout(restTimer);
-      const restMs = 45000 + Math.random() * 30000; // 45–75 秒随机，避免节拍器感
+      const restMs = 20000 + Math.random() * 10000; // 20–30 秒随机，避免节拍器感
       restTimer = setTimeout(() => {
         restTimer = null;
         if (document.hidden) { scheduleRest(); return; }
         try { video.currentTime = 0; } catch (e) {}
+        video.classList.add('is-fading');   // 起播从透明淡入，不与静态图硬切
         tryPlay();
       }, restMs);
     };
-    video.addEventListener('ended', scheduleRest);
+    video.addEventListener('play', () => {
+      // 首帧已渲染再淡入，避免「透明期看到静态图、突然露帧」的双跳
+      requestAnimationFrame(() => video.classList.remove('is-fading'));
+      scheduleFadeOut();
+    });
+    video.addEventListener('ended', () => {
+      video.classList.add('is-fading');
+      scheduleRest();
+    });
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && video.paused && !restTimer) scheduleRest();
     });
-    video.addEventListener('loadeddata', tryPlay);
+    video.addEventListener('loadeddata', () => {
+      scheduleFadeOut();
+      tryPlay();
+    });
     tryPlay();
 
     // 开始游戏（大钮 + ACT 1 副标）
@@ -311,13 +372,14 @@
       fontSizePx: HOME_FONT.act, color: HOME_COLOR.act, canvasWidth, zIndex: 3
     });
 
-    // 继续游戏：演示态 = 无存档，按 spec 注记整体降透明禁用
+    // 继续游戏：初始灰置；有无存档由 refreshSaveState() 按 /save-summary 点亮/灰置
+    //（本文件自查自管，不依赖 wiring.js 的 applyHomeState——根因见 REPORT）
     const secondary = spec.secondaryButton;
     const continueGroup = make('div', 'pv-group is-disabled');
     homeView.append(continueGroup);
     const continueBtn = canvasButton(continueGroup, secondary.frame, {
       pack: 'homepage',
-      label: secondary.titleSlot.defaultText + '（演示态无存档，暂不可用）',
+      label: secondary.titleSlot.defaultText + '（暂无存档，暂不可用）',
       title: '暂无存档',
       zIndex: 1
     });
@@ -338,6 +400,12 @@
       });
       btn.addEventListener('click', () => onMenuButton(item));
     }
+
+    // 继续游戏：点亮后点击 → POST /resume（在线时 wiring 捕获拦截，见 resumeGame 注）
+    continueBtn.addEventListener('click', () => {
+      if (continueBtn.disabled) return;
+      resumeGame();
+    });
   }
 
   function onMenuButton(item) {
@@ -347,8 +415,57 @@
       openDialog({ title: item.label, paragraphs: CREDITS_PARAGRAPHS });
       return;
     }
-    // 角色卡 / 模组 / 回顾：标题为按钮名，正文单行占位（联调阶段接入真功能）
+    if (item.id === 'character_card') { openCharacterCard(); return; }
+    // 模组 / 回顾：标题为按钮名，正文单行占位（联调阶段接入真功能）
     openDialog({ title: item.label, paragraphs: [PLACEHOLDER_LINE] });
+  }
+
+  // -------------------------------------------------------------------------
+  // §2.2 主页数据自查：继续游戏按钮点亮/灰置（不依赖 wiring.js，根因见 REPORT）
+  //   GET /save-summary：has_save + save.resumable/module_index/game_over → 按钮态。
+  //   接口不可达 → 保持灰置（页面仍在，不影响演示）。
+  // -------------------------------------------------------------------------
+  let savePollTimer = null;
+
+  function refreshSaveState() {
+    api('/save-summary').then((res) => {
+      const btn = findHomeButton('继续游戏');
+      if (!btn) return;
+      const group = btn.parentElement;
+      const payload = res.ok && res.data && typeof res.data === 'object' ? res.data : {};
+      const save = payload.has_save && payload.save && typeof payload.save === 'object' ? payload.save : null;
+      // 存档属于其他模组（本包只带「门缝」）或已终局 → 视为不可继续
+      const resumable = !!(save && save.resumable !== false && save.game_over !== true
+        && (!save.module_name || save.module_name === '门缝'));
+      btn.disabled = !resumable;
+      btn.setAttribute('aria-disabled', String(!resumable));
+      if (resumable) {
+        const where = save.current_location_name || save.current_location || '';
+        btn.setAttribute('aria-label', '继续游戏');
+        btn.title = save.round_count ? '第 ' + Number(save.round_count || 0) + ' 回合 · ' + where : '继续上次存档';
+        group.classList.remove('is-disabled');
+      } else {
+        const reason = save ? '存档无法继续' : '暂无存档';
+        btn.setAttribute('aria-label', '继续游戏（' + reason + '，暂不可用）');
+        btn.title = reason;
+        group.classList.add('is-disabled');
+      }
+    });
+  }
+
+  function findHomeButton(labelPrefix) {
+    return Array.from(homeView.querySelectorAll('button')).find((btn) => {
+      const label = btn.getAttribute('aria-label') || '';
+      return label.indexOf(labelPrefix) === 0;
+    }) || null;
+  }
+
+  function scheduleSavePolling() {
+    if (savePollTimer) clearInterval(savePollTimer);
+    // 低频轮询兜底：页面长开时存档可能被其他标签页改变
+    savePollTimer = setInterval(() => {
+      if (!document.hidden && screen.dataset.view === 'home') refreshSaveState();
+    }, 30000);
   }
 
   // -------------------------------------------------------------------------
@@ -491,10 +608,10 @@
     layer(node, 'settings', eye.asset, eye, { zIndex: ZOFF + (eye.zIndex || 0) })
       .setAttribute('aria-hidden', 'true');
 
-    // 标题飘带（素材本身空白）+ 参数化标题文字
+    // 标题飘带（素材本身空白）+ 参数化标题文字（设置弹窗会换字/清空，打标记区分）
     const ribbon = settingsLayer('ribbon_settings_title');
     layer(node, 'settings', ribbon.asset, ribbon, { shadow: !!ribbon.shadow, zIndex: ZOFF + (ribbon.zIndex || 0) });
-    text(node, ribbon, {
+    const frameTitle = text(node, ribbon, {
       value: opt.title || '',
       fontSizePx: DIALOG_TITLE_FONT,
       color: '#2B1D12',
@@ -502,6 +619,7 @@
       canvasWidth,
       zIndex: ZOFF + (ribbon.zIndex || 0) + 1
     });
+    frameTitle.dataset.modalTitleText = '1';
 
     // 正文容器（设置弹窗用整画布摆 spec 图层；其余弹窗用 spec 的正文区）
     const body = make('div', 'pv-modal-body');
@@ -523,8 +641,12 @@
       if (closed) return;
       closed = true;
       if (opt.persistent) {
-        node.classList.remove('is-open');
-        node.setAttribute('aria-hidden', 'true');
+        // 先淡出（is-closing 触发 pv-modal-out 过渡），走完再摘 is-open 复位
+        node.classList.add('is-closing');
+        setTimeout(() => {
+          node.classList.remove('is-open', 'is-closing');
+          node.setAttribute('aria-hidden', 'true');
+        }, MODAL_CLOSE_MS);
       } else {
         node.remove();
       }
@@ -532,6 +654,7 @@
     }
     function open() {
       closed = false;
+      node.classList.remove('is-closing');
       node.classList.add('is-open');
       node.setAttribute('aria-hidden', 'false');
     }
@@ -630,7 +753,7 @@
   }
 
   // 设置弹窗 = 通用弹窗框的第一个使用者：标题「设置」，正文容器整画布，
-  // 里面按 spec 的 modalBounds 逐层摆开关/分隔/操作钮。
+  // 里面按 spec 的 modalBounds 逐层摆开关/分隔/操作钮（双页结构见 §5.1）。
   const settingsFrame = createModalFrame({
     id: 'view-settings',
     title: specs.settings.textSlots[0].text, // spec 的 "设置" 标题
@@ -641,67 +764,7 @@
   modalLayer.append(settingsFrame.node);
 
   function buildSettings() {
-    const spec = specs.settings;
-    const canvasWidth = spec.canvas.width;
-    const host = settingsFrame.body;
-
-    for (const item of spec.layers) {
-      // 底框/装饰/关闭钮已由通用弹窗框渲染
-      if (['modal_base', 'decor_eye_circle', 'ribbon_settings_title', 'btn_close_settings', 'icon_close_x'].indexOf(item.id) >= 0) continue;
-
-      // 四个开关：点击切换 on/off 图并存 localStorage
-      if (TOGGLE_KEYS[item.id]) {
-        const key = TOGGLE_KEYS[item.id];
-        const btn = make('button', 'pv-layer pv-btn pv-toggle');
-        btn.type = 'button';
-        box(btn, item);
-        btn.style.zIndex = ZOFF + item.zIndex;
-        btn.dataset.toggle = key;
-        btn.setAttribute('aria-label', TOGGLE_LABELS[key]);
-        btn.addEventListener('click', () => {
-          settingsState[key] = !settingsState[key];
-          writeSettings();
-          syncToggles();
-        });
-        host.append(btn);
-        toggleNodes[key] = btn;
-        toggleStates[key] = item.states || {};
-        continue;
-      }
-      // 重新开始 → 通用弹窗二次确认壳（演示不执行重置）
-      if (item.id === 'btn_restart_bg') {
-        const btn = canvasButton(host, item, {
-          pack: 'settings', label: '重新开始', zIndex: ZOFF + item.zIndex, className: 'pv-shadow'
-        });
-        btn.addEventListener('click', openRestartConfirm);
-        continue;
-      }
-      // 回到主页 → 关弹窗并切回主页视图
-      if (item.id === 'btn_home_bg') {
-        const btn = canvasButton(host, item, {
-          pack: 'settings', label: '回到主页', zIndex: ZOFF + item.zIndex, className: 'pv-shadow'
-        });
-        btn.addEventListener('click', () => { closeSettings(); setView('home'); });
-        continue;
-      }
-      // 其余图层（装饰/分隔线/图标）静态叠加；icon_help_q 本单未要求接线，按装饰保留
-      const node = layer(host, 'settings', item.asset, item, {
-        shadow: !!item.shadow,
-        zIndex: ZOFF + (item.zIndex || 0)
-      });
-      node.setAttribute('aria-hidden', 'true');
-    }
-
-    // 文本槽：四个开关名 + 两个操作钮名（标题由弹窗框负责）
-    for (const slot of spec.textSlots) {
-      if (slot.id === 'title') continue;
-      text(host, slot, {
-        fontSizePx: slot.fontSizePx, color: slot.color, canvasWidth, value: slot.text,
-        zIndex: ZOFF + (slot.zIndex || 0)
-      });
-    }
-
-    syncToggles();
+    buildSettingsPages();
   }
 
   function syncToggles() {
@@ -720,8 +783,292 @@
     }
   }
 
+  // -------------------------------------------------------------------------
+  // §5.1 设置弹窗双页：主设置页（spec 原图层）/ 自定义模型接口页（追加任务 A）。
+  //   spec 图层挂在 pageMain，自定义 API 表单挂在 pageApi，切换只改两页显隐；
+  //   底框/标题/关闭钮由通用弹窗框负责，两页共用。标题换文字以区分页。
+  // -------------------------------------------------------------------------
+  const CUSTOM_API_KEY = 'tcoai-custom-api';   // {base_url, api_key, model}，只存浏览器
+
+  function openSettingsPage(name) {
+    const pageMain = document.getElementById('pv-settings-page-main');
+    const pageApi = document.getElementById('pv-settings-page-api');
+    if (!pageMain || !pageApi) return;
+    pageMain.style.display = name === 'main' ? '' : 'none';
+    pageApi.style.display = name === 'custom-api' ? '' : 'none';
+    const title = specs.settings.textSlots.find((slot) => slot.id === 'title');
+    const titleNode = settingsFrame.node.querySelector('[data-settings-title]');
+    if (title && titleNode) {
+      titleNode.textContent = name === 'custom-api' ? '自定义模型接口' : title.text;
+    }
+  }
+
+  function switchSettingsPage(name) {
+    openSettingsPage(name);
+  }
+
+  function buildSettingsPages() {
+    const host = settingsFrame.body;
+
+    // 主设置页：spec 图层与文本槽都挪进来（原 buildSettings 逻辑，宿主换成 pageMain）
+    const pageMain = make('div', 'pv-settings-page');
+    pageMain.id = 'pv-settings-page-main';
+    host.append(pageMain);
+    const spec = specs.settings;
+    const canvasWidth = spec.canvas.width;
+
+    for (const item of spec.layers) {
+      // 底框/装饰/关闭钮已由通用弹窗框渲染；标题 ribbon+文字只由 pageMain 渲染一份，
+      // 通用框里的参数化标题文字清空，避免双标题
+      if (['modal_base', 'decor_eye_circle', 'ribbon_settings_title', 'btn_close_settings', 'icon_close_x'].indexOf(item.id) >= 0) continue;
+
+      // 四个开关：点击切换 on/off 图并存 localStorage
+      if (TOGGLE_KEYS[item.id]) {
+        const key = TOGGLE_KEYS[item.id];
+        const btn = make('button', 'pv-layer pv-btn pv-toggle');
+        btn.type = 'button';
+        box(btn, item);
+        btn.style.zIndex = ZOFF + item.zIndex;
+        btn.dataset.toggle = key;
+        btn.setAttribute('aria-label', TOGGLE_LABELS[key]);
+        btn.addEventListener('click', () => {
+          settingsState[key] = !settingsState[key];
+          writeSettings();
+          syncToggles();
+        });
+        pageMain.append(btn);
+        toggleNodes[key] = btn;
+        toggleStates[key] = item.states || {};
+        continue;
+      }
+      // 重新开始 → 通用弹窗二次确认壳（演示不执行重置）
+      if (item.id === 'btn_restart_bg') {
+        const btn = canvasButton(pageMain, item, {
+          pack: 'settings', label: '重新开始', zIndex: ZOFF + item.zIndex, className: 'pv-shadow'
+        });
+        btn.addEventListener('click', openRestartConfirm);
+        continue;
+      }
+      // 回到主页 → 关弹窗并切回主页视图
+      if (item.id === 'btn_home_bg') {
+        const btn = canvasButton(pageMain, item, {
+          pack: 'settings', label: '回到主页', zIndex: ZOFF + item.zIndex, className: 'pv-shadow'
+        });
+        btn.addEventListener('click', () => { closeSettings(); setView('home'); });
+        continue;
+      }
+      // 其余图层（装饰/分隔线/图标）静态叠加；icon_help_q 本单未要求接线，按装饰保留
+      const node = layer(pageMain, 'settings', item.asset, item, {
+        shadow: !!item.shadow,
+        zIndex: ZOFF + (item.zIndex || 0)
+      });
+      node.setAttribute('aria-hidden', 'true');
+    }
+
+    // 文本槽：四个开关名 + 两个操作钮名；标题不放 pageMain —— 标题节点挂在两页
+    // 之外的宿主上（openSettingsPage 换字），两页共用
+    for (const slot of spec.textSlots) {
+      if (slot.id === 'title') continue;
+      text(pageMain, slot, {
+        fontSizePx: slot.fontSizePx, color: slot.color, canvasWidth, value: slot.text,
+        zIndex: ZOFF + (slot.zIndex || 0)
+      });
+    }
+
+    // 「自定义模型接口」入口行：借用「弱化恐怖」行下方的 divider_row_3 与 diamond 之间空间，
+    // 放一行文字 + 右侧小箭头（复用 icon_more_arrows 语义，素材来自 settings 包）
+    const entry = make('button', 'pv-layer pv-btn pv-settings-entry');
+    entry.type = 'button';
+    entry.setAttribute('aria-label', '自定义模型接口');
+    entry.style.left = '26%';
+    entry.style.top = '60.4%';
+    entry.style.width = '46%';
+    entry.style.height = '4.4%';
+    entry.style.zIndex = ZOFF + 5;
+    entry.addEventListener('click', () => openSettingsPage('custom-api'));
+    const entryLabel = make('span', 'pv-settings-entry-label');
+    entryLabel.textContent = '自定义模型接口 ›';
+    entry.append(entryLabel);
+    pageMain.append(entry);
+
+    syncToggles();
+
+    // 设置弹窗标题：挂在宿主（不在任何一页里），openSettingsPage 按页换字；
+    // 长标题「自定义模型接口」超出了飘带素材宽度，放宽文字槽并居中
+    const titleSlot = spec.textSlots.find((slot) => slot.id === 'title');
+    if (titleSlot) {
+      const titleBox = Object.assign({}, titleSlot, {
+        leftPct: 20, widthPct: 44, align: 'center'
+      });
+      const titleNode = text(host, titleBox, {
+        fontSizePx: titleSlot.fontSizePx, color: titleSlot.color, canvasWidth, value: titleSlot.text,
+        zIndex: ZOFF + (titleSlot.zIndex || 0)
+      });
+      titleNode.dataset.settingsTitle = '1';
+    }
+    // 通用弹窗框自带的参数化标题文字清空（设置弹窗的标题由 data-settings-title 那份负责）
+    const frameTitle = settingsFrame.node.querySelector('[data-modal-title-text]');
+    if (frameTitle) frameTitle.textContent = '';
+
+    // 自定义模型接口页（追加任务 A）
+    const pageApi = make('div', 'pv-settings-page pv-settings-page--api');
+    pageApi.id = 'pv-settings-page-api';
+    pageApi.style.display = 'none';
+    host.append(pageApi);
+    buildCustomApiPage(pageApi);
+    openSettingsPage('main');
+  }
+
+  function customApiPrefs() {
+    let stored = null;
+    try { stored = JSON.parse(lsGet(CUSTOM_API_KEY) || 'null'); } catch (error) { stored = null; }
+    return stored && typeof stored === 'object' ? stored : null;
+  }
+  function buildCustomApiPage(page) {
+    const canvasWidth = specs.settings.canvas.width;
+    const label = (value, fontSizePx, topPct, className) => {
+      const node = make('div', 'pv-text pv-api-label' + (className ? ' ' + className : ''));
+      node.style.left = '27%';
+      node.style.top = topPct;
+      node.style.width = '46%';
+      node.style.height = '3.4%';
+      node.style.zIndex = ZOFF + 2;
+      node.style.fontSize = cqw(fontSizePx, canvasWidth);
+      node.textContent = value;
+      page.append(node);
+      return node;
+    };
+
+    // 魔搭登录按钮行：未登录 →「登录魔搭」跳 /login；已登录 →「已登录魔搭 · 退出」。
+    // enabled=false（本地未配 OAuth）→ 整行隐藏。
+    const oauthRow = make('div', 'pv-api-oauth-row');
+    oauthRow.style.zIndex = ZOFF + 2;
+    const oauthNote = make('span', 'pv-api-note');
+    oauthNote.textContent = '也可以登录魔搭，用你自己的魔搭额度游玩（不限次数）。';
+    oauthRow.append(oauthNote);
+    const oauthActions = make('span', 'pv-api-oauth-actions');
+    oauthRow.append(oauthActions);
+    page.append(oauthRow);
+    const renderOauth = (logged_in) => {
+      oauthActions.replaceChildren();
+      if (logged_in) {
+        const done = make('span', 'pv-api-oauth-state');
+        done.textContent = '已登录魔搭';
+        const logout = make('a', 'pv-api-oauth-link');
+        logout.href = '/logout';
+        logout.textContent = '退出';
+        logout.addEventListener('click', (event) => {
+          event.preventDefault();
+          fetch('/logout', { credentials: 'same-origin' })
+            .catch(() => {})
+            .then(() => renderOauth(false));
+        });
+        oauthActions.append(done, logout);
+      } else {
+        const login = make('a', 'pv-btn pv-api-oauth-login');
+        login.href = '/login';
+        login.target = '_blank';
+        login.rel = 'noopener';
+        login.textContent = '登录魔搭';
+        oauthActions.append(login);
+      }
+    };
+    fetch('/oauth/status', { credentials: 'same-origin' })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data) => {
+        if (!data || !data.enabled) { oauthRow.style.display = 'none'; return; }
+        renderOauth(!!data.logged_in);
+      })
+      .catch(() => { oauthRow.style.display = 'none'; });
+
+    label('接口地址', 34, '40.2%');
+    label('API Key', 34, '47%');
+    label('模型名', 34, '53.8%');
+
+    const field = (topPct, opt) => {
+      const o = opt || {};
+      const wrap = make('div', 'pv-api-field');
+      wrap.style.top = topPct;
+      wrap.style.zIndex = ZOFF + 3;   // 必须压过全画布底框（ZOFF）
+      const input = make('input', 'pv-api-input');
+      input.type = o.password ? 'password' : 'text';
+      if (o.placeholder) input.placeholder = o.placeholder;
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      wrap.append(input);
+      if (o.eye) {
+        const eye = make('button', 'pv-btn pv-api-eye');
+        eye.type = 'button';
+        eye.setAttribute('aria-label', '显示 / 隐藏 API Key');
+        const eyeUrl = assetUrl('settings', 'assets/icons/icon_eye_slash.png');
+        eye.style.backgroundImage = 'url("' + eyeUrl + '")';
+        eye.dataset.asset = eyeUrl;
+        eye.addEventListener('click', () => {
+          input.type = input.type === 'password' ? 'text' : 'password';
+          eye.classList.toggle('is-showing', input.type === 'text');
+        });
+        wrap.append(eye);
+      }
+      page.append(wrap);
+      return input;
+    };
+
+    const urlInput = field('43%', { placeholder: 'https://api.deepseek.com/v1' });
+    const keyInput = field('49.8%', { password: true, eye: true, placeholder: 'sk-…' });
+    const modelInput = field('56.6%', { placeholder: 'deepseek-chat' });
+
+    // 回填已存配置
+    const saved = customApiPrefs();
+    if (saved) {
+      urlInput.value = saved.base_url || '';
+      keyInput.value = saved.api_key || '';
+      modelInput.value = saved.model || '';
+    }
+
+    // key 安全口径：只保存在浏览器 localStorage，随行动请求转发给游戏服务器代调
+    const keyNote = label('Key 只保存在你的浏览器里；随行动发送给本游戏服务器转发给你的接口，服务器不保存。', 24, '61.8%', 'pv-api-note');
+    keyNote.style.height = '4%';
+
+    const notice = make('div', 'pv-text pv-api-notice');
+    notice.style.left = '27%';
+    notice.style.top = '66.2%';
+    notice.style.width = '46%';
+    notice.style.height = '3.4%';
+    notice.style.zIndex = ZOFF + 2;
+    notice.style.fontSize = cqw(28, canvasWidth);
+    page.append(notice);
+
+    const showNotice = (message) => { notice.textContent = message; };
+
+    const btnRow = make('div', 'pv-api-actions');
+    btnRow.style.zIndex = ZOFF + 3;
+    const saveBtn = make('button', 'pv-btn pv-api-btn');
+    saveBtn.type = 'button';
+    saveBtn.textContent = '保存';
+    saveBtn.addEventListener('click', () => {
+      const baseUrl = urlInput.value.trim();
+      const apiKey = keyInput.value.trim();
+      const model = modelInput.value.trim();
+      if (!baseUrl || !apiKey || !model) { showNotice('三项都要填写才能保存。'); return; }
+      if (baseUrl.indexOf('https://') !== 0) { showNotice('接口地址要以 https:// 开头。'); return; }
+      lsSet(CUSTOM_API_KEY, JSON.stringify({ base_url: baseUrl, api_key: apiKey, model: model }));
+      showNotice('已保存。之后的行动会用这个接口调用。');
+    });
+    const clearBtn = make('button', 'pv-btn pv-api-btn');
+    clearBtn.type = 'button';
+    clearBtn.textContent = '清除';
+    clearBtn.addEventListener('click', () => {
+      try { window.localStorage.removeItem(CUSTOM_API_KEY); } catch (error) { /* 隐私模式忽略 */ }
+      urlInput.value = ''; keyInput.value = ''; modelInput.value = '';
+      showNotice('已清除，恢复默认额度。');
+    });
+    btnRow.append(saveBtn, clearBtn);
+    page.append(btnRow);
+  }
+
   function openSettings() {
     settingsFrame.open();
+    openSettingsPage('main');
   }
 
   function closeSettings() {
@@ -741,10 +1088,176 @@
   }
 
   // -------------------------------------------------------------------------
-  // §2 个人信息页（profile）：整页覆盖视图
+  // §6 主页角色卡：随机生成一张 COC7 卡，开局 POST /start 带上 character_card。
+  //   接口均为引擎同源（cookie 会话）：GET /character-card/random、
+  //   POST /character-card/validate（校验器按公式重算 derived 并净化文本，
+  //   前端不做数值规则，只收集字段）。
+  // -------------------------------------------------------------------------
+  let characterCard = null;            // 当前卡（validate 返回的 normalized 版本）
+  let professionNames = null;          // profession key → 中文名（/character-card/professions）
+
+  function professionNameOf(key) {
+    return (professionNames && professionNames[key]) || key || '';
+  }
+
+  function openCharacterCard() {
+    const frame = createModalFrame({
+      className: 'pv-dialog pv-card-dialog',
+      title: '角色卡',
+      bodyBox: Object.assign({}, dialogBodyBox(), { topPct: 36.8, heightPct: 35 })
+    });
+    // 拉一次职业表做 key → 中文名映射（失败时直接显示 key）
+    if (!professionNames) {
+      api('/character-card/professions').then((res) => {
+        if (res.ok && res.data && Array.isArray(res.data.professions)) {
+          professionNames = {};
+          res.data.professions.forEach((prof) => { professionNames[prof.key] = prof.name; });
+          const nameNode = frame.body.querySelector('.pv-card-name');
+          if (nameNode && characterCard) {
+            nameNode.textContent = cardTitleLine(characterCard);
+          }
+        }
+      });
+    }
+    const body = frame.body;
+    body.classList.add('pv-dialog-body', 'pv-scroll');
+    const list = make('div', 'pv-card-list');
+    body.append(list);
+
+    function render() {
+      list.replaceChildren();
+      if (!characterCard) {
+        const p = make('p', 'pv-card-hint');
+        p.textContent = '正在请求一张随机调查员……';
+        list.append(p);
+        return;
+      }
+      const card = characterCard;
+      const title = make('p', 'pv-card-name');
+      title.textContent = cardTitleLine(card);
+      list.append(title);
+      // 属性：整齐两列网格（主控 2026-11-27 定）
+      const grid = make('div', 'pv-card-grid');
+      Object.entries(card.attributes || {}).forEach(([key, value]) => {
+        const span = make('span');
+        span.textContent = key + ' ' + value;
+        grid.append(span);
+      });
+      list.append(grid);
+      const derived = card.derived || {};
+      const derivedLine = make('p', 'pv-card-attrs');
+      derivedLine.textContent = 'HP ' + (derived.hp_max || '--') + ' · SAN ' + (derived.san_current || '--')
+        + ' · MP ' + (derived.mp_max || '--') + ' · 幸运 ' + (derived.luck || '--');
+      list.append(derivedLine);
+      const skills = Object.entries(card.skills || {})
+        .filter(([, value]) => typeof value === 'number' && value > 0)
+        .sort((a, b) => b[1] - a[1]).slice(0, 5);
+      const skillLine = make('p', 'pv-card-attrs');
+      skillLine.textContent = '技能：' + skills.map(([name, value]) => name + ' ' + value).join('、');
+      list.append(skillLine);
+      const invLine = make('p', 'pv-card-attrs');
+      invLine.textContent = '携带：' + (card.inventory || []).join('、');
+      list.append(invLine);
+    }
+
+    function cardTitleLine(card) {
+      return [card.name, card.age ? card.age + ' 岁' : '', professionNameOf(card.profession)]
+        .filter(Boolean).join(' · ');
+    }
+
+    function roll() {
+      characterCard = null;
+      render();
+      api('/character-card/random').then((res) => {
+        if (res.ok && res.data && res.data.card) {
+          characterCard = res.data.card;
+          render();
+        } else {
+          list.replaceChildren();
+          const p = make('p', 'pv-card-hint');
+          p.textContent = '随机生成失败，请稍后再试。';
+          list.append(p);
+        }
+      });
+    }
+
+    const btnRow = make('div', 'pv-card-actions');
+    const rerollBtn = make('button', 'pv-btn pv-card-btn');
+    rerollBtn.type = 'button';
+    rerollBtn.textContent = '换一张';
+    rerollBtn.addEventListener('click', roll);
+    const useBtn = make('button', 'pv-btn pv-card-btn');
+    useBtn.type = 'button';
+    useBtn.textContent = '用它开始游戏';
+    useBtn.addEventListener('click', () => {
+      if (!characterCard) return;
+      frame.close();
+      startWithCard(characterCard);
+    });
+    btnRow.append(rerollBtn, useBtn);
+    body.append(btnRow);
+
+    // 挂进 activeDialog 管理：closeDialog/openDialog 能正确关掉它，避免叠层
+    if (activeDialog) closeDialog();
+    modalLayer.append(frame.node);
+    activeDialog = frame;
+    frame.open();
+    roll();
+  }
+
+  // 用卡开局：先 validate（服务端重算 derived），再 POST /start 带 character_card。
+  // 已有可继续存档时引擎 409 → 弹确认，确认后 force_new 覆盖重开。
+  function startWithCard(card) {
+    api('/character-card/validate', { method: 'POST', body: card }).then((res) => {
+      const payload = res.ok && res.data && typeof res.data === 'object' ? res.data : {};
+      if (!res.ok || !payload.ok) {
+        openDialog({ title: '角色卡', paragraphs: ['校验失败：' + (payload.errors || ['服务不可达']).join('；')] });
+        return;
+      }
+      characterCard = payload.normalized;
+      api('/start', { method: 'POST', body: { module_index: 0, force_new: false, character_card: characterCard } })
+        .then((startRes) => {
+          if (startRes.status === 409) {   // 有可继续存档：确认后覆盖
+            openDialog({
+              title: '开始新游戏',
+              paragraphs: ['检测到未完成的存档。开始新游戏会覆盖当前进度，是否继续？'],
+              actions: [
+                { label: '取消' },
+                { label: '确认覆盖', onSelect: () => { startWithCardForce(characterCard); } }
+              ]
+            });
+            return;
+          }
+          if (!startRes.ok) {
+            const payload = startRes.data && typeof startRes.data === 'object' ? startRes.data : {};
+            openDialog({ title: '开始游戏', paragraphs: [String(payload.error || ('开始失败（HTTP ' + startRes.status + '）'))] });
+            return;
+          }
+          setView('game');   // wiring 的 setView 钩子拉 /state 接管游戏页
+        });
+    });
+  }
+
+  function startWithCardForce(card) {
+    api('/start', { method: 'POST', body: { module_index: 0, force_new: true, character_card: card } })
+      .then((startRes) => {
+        if (!startRes.ok) {
+          const payload = startRes.data && typeof startRes.data === 'object' ? startRes.data : {};
+          openDialog({ title: '开始游戏', paragraphs: [String(payload.error || ('开始失败（HTTP ' + startRes.status + '）'))] });
+          return;
+        }
+        setView('game');
+      });
+  }
+
+  // -------------------------------------------------------------------------
+  // §2 个人信息页（profile）：整页覆盖视图。头部与总览数据来自 GET /state
+  // （§6 profileState，同源 cookie 会话）；接口不可达/未开局时保留 spec 占位。
   // -------------------------------------------------------------------------
   const profileDynamic = make('div', 'pv-group');
   let activeTab = 'overview';
+  let profileState = null;             // 最近一次 /state（null = 用 spec 占位）
+  const profileSlots = {};             // 头部文本槽 id → 文字节点
 
   function buildProfile() {
     const spec = specs.profile;
@@ -776,10 +1289,18 @@
       layer(profileView, 'profile', item.asset, item, { zIndex: item.zIndex }).setAttribute('aria-hidden', 'true');
     }
 
-    // 常驻头部文本：全部用 spec 的 defaultText 占位
+    // 常驻头部文本：文字节点存到 profileSlots，refreshProfileState() 填真实值。
+    // 槽包在 inset:0 的中间容器里：坐标不变，但不在 #view-profile > .pv-text
+    // 直接子级列表中，wiring.js 的 renderProfile 按 Index 覆写时找不到这些槽，
+    // 不会把阵营/简介清空（真实数据由本文件 §6 填）。
+    const headerHost = make('div', 'pv-group');
+    profileView.append(headerHost);
     for (const id of Object.keys(header.textSlots)) {
       const slot = header.textSlots[id];
-      text(profileView, slot, {
+      // 真实姓名/职业常比 spec 占位长（「陈旧」两字）：这些槽适当加宽防截断
+      const widen = { characterName: 18, jobValueText: 16, factionValueText: 16, statusValueText: 12 };
+      const slotBox = widen[id] ? Object.assign({}, slot, { widthPct: widen[id] }) : slot;
+      profileSlots[id] = text(headerHost, slotBox, {
         fontSizePx: PROFILE_HEADER_FONT[id] || 30,
         color: PROFILE_HEADER_COLOR,
         canvasWidth,
@@ -788,7 +1309,12 @@
       });
     }
 
-    // 左侧五标签：当前标签叠 tab_glow_mask_rgba（方式 A：rgba 直叠）
+    // 左侧五标签：当前标签叠 tab_glow_mask_rgba（方式 A：rgba 直叠）。
+    // tab 文字也收进容器：#view-profile 下不残留任何直接 .pv-text 子级，
+    // wiring.renderProfile 按 index 覆写 profileSlot() 找不到目标 → 全部 no-op，
+    // profile 文本一律由本文件管理（真实数据），杜绝错位覆写。
+    const tabHost = make('div', 'pv-group');
+    profileView.append(tabHost);
     for (const tab of spec.navigationTabs) {
       const glow = layer(profileView, 'profile', tab.activeGlowOverlay.asset, tab.activeGlowOverlay, {
         zIndex: 3, className: 'pv-tab-glow'
@@ -796,7 +1322,7 @@
       glow.dataset.glowFor = tab.id;
       glow.setAttribute('aria-hidden', 'true');
       layer(profileView, 'profile', tab.icon.asset, tab.icon, { zIndex: 4 }).setAttribute('aria-hidden', 'true');
-      text(profileView, tab.labelTextArea, {
+      text(tabHost, tab.labelTextArea, {
         fontSizePx: 26, color: PROFILE_HEADER_COLOR, align: 'center', canvasWidth, zIndex: 5, value: tab.label
       });
       const btn = canvasButton(profileView, tab.hitArea, { label: tab.label, zIndex: 6 });
@@ -806,6 +1332,57 @@
 
     profileView.append(profileDynamic);
     selectTab('overview');
+    refreshProfileState();
+  }
+
+  // GET /state → profileState → 重涂头部与当前标签。失败保留现有内容（占位或旧值）
+  function refreshProfileState() {
+    return api('/state').then((res) => {
+      if (res.ok && res.data && typeof res.data === 'object' && res.data.game_started) {
+        profileState = res.data;
+      } else if (res.network || res.status === 400) {
+        profileState = null;   // 未开局/无会话 → 回落 spec 占位
+      }
+      renderProfileHeader();
+      renderProfileContent();
+    });
+  }
+
+  function renderProfileHeader() {
+    const player = profileState && profileState.game_state && profileState.game_state.player
+      ? profileState.game_state.player : null;
+    if (!player) {   // 无数据：恢复 spec 默认占位
+      for (const id of Object.keys(profileSlots)) {
+        const slot = specs.profile.persistentHeaderAndProfile.textSlots[id];
+        if (profileSlots[id] && slot) profileSlots[id].textContent = slot.defaultText;
+      }
+      return;
+    }
+    const setSlot = (id, value) => {
+      if (profileSlots[id] && value !== null && value !== undefined && String(value).trim()) {
+        profileSlots[id].textContent = String(value).trim();
+      }
+    };
+    setSlot('characterName', player.name);
+    setSlot('jobValueText', player.profession_name || player.profession);
+    setSlot('factionValueText', '调查者');
+    setSlot('statusValueText', deriveProfileStatus(player));
+    const bio = player.background && player.background.personal_description;
+    setSlot('introBio', bio);
+  }
+
+  // 状态行：hp/san 比例 → 正常/受伤/重伤/倒下/失常（与旧前端口径一致）
+  function deriveProfileStatus(player) {
+    const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+    const hp = num(player.hp); const hpMax = num(player.hp_max);
+    const san = num(player.san);
+    if (hp !== null && hpMax !== null && hpMax > 0) {
+      if (hp <= 0) return '倒下';
+      if (hp < hpMax * 0.34) return '重伤';
+      if (hp < hpMax) return '受伤';
+    }
+    if (san !== null && san <= 0) return '失常';
+    return '正常';
   }
 
   function selectTab(id) {
@@ -824,13 +1401,13 @@
     const canvasWidth = spec.canvas.width;
     profileDynamic.replaceChildren();
 
-    // 总览 = spec 的四区
+    // 总览 = spec 的四区（数据来自 profileState，无则占位）
     if (activeTab === 'overview') {
       renderOverview(spec, canvasWidth);
       return;
     }
 
-    // 其余四标签 = largePanelTemplate（panel_large + ribbon 标题 + 安全区内一行占位）
+    // 其余四标签 = largePanelTemplate（panel_large + ribbon 标题 + 安全区真实数据）
     const tpl = spec.tabViews.largePanelTemplate;
     panelLayer(profileDynamic, tpl.panelFrame.asset, tpl.panelFrame, { zIndex: tpl.panelFrame.zIndex, canvas: spec.canvas });
     layer(profileDynamic, 'profile', tpl.sectionRibbon.asset, tpl.sectionRibbon, { zIndex: tpl.sectionRibbon.zIndex });
@@ -843,10 +1420,50 @@
     });
     const inner = make('div', 'pv-large-inner pv-scroll');
     box(inner, tpl.safeInnerContentArea);
-    const line = make('p');
-    line.textContent = PROFILE_LARGE_PLACEHOLDER; // TODO(联调)：接真实列表数据
-    inner.append(line);
+    const lines = largeTabLines(activeTab);
+    for (const line of lines.length ? lines : [PROFILE_LARGE_PLACEHOLDER]) {
+      const p = make('p');
+      p.textContent = line;
+      inner.append(p);
+    }
     profileDynamic.append(inner);
+  }
+
+  // 大面板四标签的行数据（取自 profileState；空数组 → 调用方回落占位行）
+  function largeTabLines(tab) {
+    const state = profileState && profileState.game_state ? profileState.game_state : null;
+    const player = state ? state.player : null;
+    const lines = [];
+    if (tab === 'skills' && player && player.skills && typeof player.skills === 'object') {
+      Object.entries(player.skills)
+        .filter(([, value]) => typeof value === 'number' && isFinite(value))
+        .sort((a, b) => b[1] - a[1])
+        .forEach(([name, value]) => lines.push(name + ' ' + value));
+    } else if (tab === 'inventory' && player && Array.isArray(player.inventory)) {
+      player.inventory.length
+        ? player.inventory.forEach((item) => lines.push(String(item)))
+        : lines.push('（没有持有物品）');
+    } else if (tab === 'clues' && state && state.world_state && Array.isArray(state.world_state.clues_found)) {
+      state.world_state.clues_found.length
+        ? state.world_state.clues_found.forEach((clue) => lines.push(String(clue)))
+        : lines.push('尚未发现线索');
+    } else if (tab === 'info' && player) {
+      const location = profileState.map_data && profileState.map_data.current_location;
+      const locEntry = location && profileState.map_data.locations
+        ? profileState.map_data.locations[location] : null;
+      const hereName = locEntry && locEntry.display_name && locEntry.display_name !== '?'
+        ? locEntry.display_name : (location || '');
+      [
+        ['姓名', player.name],
+        ['职业', player.profession_name || player.profession],
+        ['年龄', player.age],
+        ['状态', deriveProfileStatus(player)],
+        ['地点', hereName]
+      ].forEach(([label, value]) => {
+        if (value !== undefined && value !== null && String(value).trim()) lines.push(label + '：' + value);
+      });
+    }
+    return lines;
   }
 
   function tabLabelOf(id) {
@@ -855,6 +1472,35 @@
   }
 
   function renderOverview(spec, canvasWidth) {
+    const state = profileState && profileState.game_state ? profileState.game_state : null;
+    const player = state ? state.player : null;
+    const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+    const ratio = (cur, max) => {
+      const c = num(cur); const m = num(max);
+      if (c === null && m === null) return null;
+      if (c === null) return String(m);
+      if (m === null) return String(c);
+      return c + '/' + m;
+    };
+    // 核心四格：HP/SAN/MP/幸运（主控 2026-11-27 定：attributes 为空也显示这四项）
+    const core = [
+      ratio(player && player.san, player && player.san_max),
+      ratio(player && player.hp, player && player.hp_max),
+      ratio(player && player.mp, player && player.mp_max),
+      num(player && player.luck) !== null ? String(player.luck) : null
+    ];
+    const skillList = player && player.skills && typeof player.skills === 'object'
+      ? Object.entries(player.skills)
+        .filter(([, value]) => typeof value === 'number' && isFinite(value))
+        .sort((a, b) => b[1] - a[1])
+      : [];
+    // 持有物映射到包内 4 张示例物品图（无对应图的物品沿用原格默认图，只改名称）
+    const ITEM_ICONS = { '笔记本': 'item_notebook', '记事本': 'item_notebook', '怀表': 'item_watch',
+      '手电筒': 'item_flashlight', '药瓶': 'item_bottle' };
+    const inventory = player && Array.isArray(player.inventory) ? player.inventory : [];
+    const clues = state && state.world_state && Array.isArray(state.world_state.clues_found)
+      ? state.world_state.clues_found.filter((item) => typeof item === 'string' && item) : [];
+
     for (const panel of spec.tabViews.overview.panels) {
       panelLayer(profileDynamic, panel.panelFrame.asset, panel.panelFrame, { zIndex: panel.panelFrame.zIndex, canvas: spec.canvas });
       layer(profileDynamic, 'profile', panel.sectionRibbon.asset, panel.sectionRibbon, { zIndex: panel.sectionRibbon.zIndex });
@@ -865,41 +1511,70 @@
 
       if (panel.moreButtonArea) addMoreButton(panel);
 
-      // 核心属性四格 / 主要技能三格：数值占位「--」
-      for (const item of panel.items || []) {
+      // 核心属性四格 / 主要技能三格：真实值，缺数据保留「--」占位
+      for (const [itemIndex, item] of (panel.items || []).entries()) {
         if (item.icon) {
           layer(profileDynamic, 'profile', item.icon.asset, item.icon, { zIndex: item.icon.zIndex })
             .setAttribute('aria-hidden', 'true');
         }
-        if (item.textArea) profileDynamic.append(cell(item.textArea, item.label, PROFILE_VALUE_PLACEHOLDER));
+        if (item.textArea) {
+          const value = panel.id === 'core_attributes' ? core[itemIndex] : null;
+          profileDynamic.append(cell(item.textArea, item.label,
+            value !== null && value !== undefined ? value : PROFILE_VALUE_PLACEHOLDER));
+        }
       }
 
-      // 持有物四格：包内示例物品图；技能三格：方格框 + 图标 + 占位数值
-      for (const slot of panel.slots || []) {
+      // 持有物四格：文字标签为主（真实物品名）；包内示例物品图只在与实物对得上时
+      // 才展示（绝不用与实物不符的样例图冒充）；技能三格：图标 + 真实数值
+      for (const [slotIndex, slot] of (panel.slots || []).entries()) {
         if (slot.slotFrame) {
           layer(profileDynamic, 'profile', slot.slotFrame.asset, slot.slotFrame, { zIndex: slot.slotFrame.zIndex });
         }
         if (slot.itemImage) {
-          const image = layer(profileDynamic, 'profile', slot.itemImage.asset, slot.itemImage, { zIndex: slot.itemImage.zIndex });
-          image.setAttribute('role', 'img');
-          image.setAttribute('aria-label', ITEM_NAMES[slot.id] || slot.id);
-          image.title = ITEM_NAMES[slot.id] || slot.id;
+          const name = inventory[slotIndex];
+          if (!name) continue;   // 该格没有真实物品：留空格子，不放样例图
+          // 只有真实物品名与示例图对得上（笔记本/怀表/手电筒/药瓶）才贴图
+          const imageFile = ITEM_ICONS[name];
+          if (imageFile) {
+            const imageSpec = Object.assign({}, slot.itemImage, { asset: 'assets/items/' + imageFile + '.png' });
+            const image = layer(profileDynamic, 'profile', imageSpec.asset, imageSpec, { zIndex: imageSpec.zIndex });
+            image.setAttribute('role', 'img');
+            image.setAttribute('aria-label', name);
+            image.title = name;
+          }
+          // 物品名文字标签（贴图或不贴图都显示，主控要求以文字为准）
+          profileDynamic.append(itemLabel(slot.slotFrame, name));
           continue;
         }
-        if (slot.icon) {
+        const skill = panel.id === 'main_skills' ? skillList[slotIndex] : null;
+        // 技能格的示例图标（放大镜/书/说话）对不上真实技能，有真实技能时改为直接写技能名
+        if (slot.icon && !skill) {
           layer(profileDynamic, 'profile', slot.icon.asset, slot.icon, { zIndex: slot.icon.zIndex })
             .setAttribute('aria-hidden', 'true');
         }
-        if (slot.textArea) profileDynamic.append(cell(slot.textArea, slot.label, PROFILE_VALUE_PLACEHOLDER));
+        if (skill && slot.slotFrame) {
+          // 整格排版：技能名在上、数值在下
+          const node = cell(slot.slotFrame, skill[0], String(skill[1]));
+          const nameEl = make('span', 'pv-cell-label');
+          nameEl.textContent = skill[0];
+          node.prepend(nameEl);
+          profileDynamic.append(node);
+        } else if (slot.textArea) {
+          profileDynamic.append(cell(slot.textArea, slot.label, PROFILE_VALUE_PLACEHOLDER));
+        }
       }
 
-      // 线索三行：占位文案
+      // 线索三行：真实线索；空时明确显示「尚未发现线索」（主控 2026-11-27 定）
       for (const [index, row] of (panel.rows || []).entries()) {
+        const clueText = clues.length
+          ? (clues[index] || '')
+          : (index === 0 ? '尚未发现线索' : '');
+        if (!clueText) continue;   // 线索不足三条：多出的行留空，不放占位
         layer(profileDynamic, 'profile', row.bulletIcon.asset, row.bulletIcon, { zIndex: row.bulletIcon.zIndex })
           .setAttribute('aria-hidden', 'true');
         text(profileDynamic, row.textArea, {
           fontSizePx: 24, color: PROFILE_PANEL_TEXT_COLOR, canvasWidth, zIndex: 4,
-          value: profileCluePlaceholder(index + 1)
+          value: clueText
         });
       }
     }
@@ -914,6 +1589,19 @@
     const valueEl = make('span', 'pv-cell-value');
     valueEl.textContent = value;
     node.append(valueEl);
+    return node;
+  }
+
+  // 持有物格里的物品名标签：以格子框（slotFrame）底部为基准，居中一行小字。
+  // 不引入新坐标体系：直接用 slotFrame 的百分比框算出底部条带。
+  function itemLabel(slotFrame, name) {
+    const node = make('div', 'pv-item-label');
+    node.style.left = slotFrame.leftPct + '%';
+    node.style.top = (slotFrame.topPct + slotFrame.heightPct - 2.6) + '%';
+    node.style.width = slotFrame.widthPct + '%';
+    node.style.height = '2.6%';
+    node.style.zIndex = 5;
+    node.textContent = name;
     return node;
   }
 
@@ -984,8 +1672,15 @@
   buildProfile();
   wireGameHeader();
   setView('home'); // 打开即见主页；游戏页改为点「开始游戏」后进入
+  refreshSaveState();          // 立即按存档情况点亮/灰置继续按钮
+  scheduleSavePolling();
 
   // 供联调/自检复用（不参与渲染逻辑）
-  window.__PAGES__ = { setView, openSettings, closeSettings, openDialog, closeDialog, settingsState, buildOAuthRow };
+  window.__PAGES__ = {
+    setView, openSettings, closeSettings, openDialog, closeDialog, settingsState,
+    refreshSaveState, openCharacterCard, refreshProfileState, buildOAuthRow
+  };
+  // 供结局弹窗等外部入口直接打开「自定义模型接口」设置（追加任务 A）
+  window.tcoaiOpenCustomApi = () => { openSettings(); openSettingsPage('custom-api'); };
 
 })();
