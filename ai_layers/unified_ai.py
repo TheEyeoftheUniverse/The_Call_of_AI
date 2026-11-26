@@ -32,6 +32,7 @@ import re
 from typing import Any
 
 from .provider_failover import (
+    ProviderFailoverError,
     normalize_provider_candidates,
     text_chat_with_fallback,
 )
@@ -69,6 +70,22 @@ class UnifiedAI:
         self.provider_name = provider_name
         self.fallback_provider_names = list(fallback_provider_names or [])
         self.engine = engine
+        self._call_metrics = {}
+
+    def pop_call_metric(self, trace_id: str) -> dict:
+        """按 RuleAI 的形状交出调用指标（main.py 一层分支会调这个方法）。
+
+        本层没有 session 概念、一轮只有一次调用：调用点用的键是 "session:unified"，
+        与下层写入的 trace_label 不同，因此精确命中失败且只有一条待取时直接交出那一条。
+        """
+        if not self._call_metrics:
+            return {}
+        if trace_id and trace_id in self._call_metrics:
+            return self._call_metrics.pop(trace_id)
+        if len(self._call_metrics) == 1:
+            _, metric = self._call_metrics.popitem()
+            return metric or {}
+        return self._call_metrics.pop(trace_id, {})
 
     # ------------------------------------------------------------------
     # provider 候选（照 RuleAI._get_provider_candidates 的模式）
@@ -318,21 +335,37 @@ final_text：全过则原样输出第二段；有问题只改问题句后输出�
             candidates = self._get_provider_candidates()
             if not candidates:
                 raise RuntimeError("统一AI调用失败：未找到可用 LLM provider，请使用重试按钮。")
+        # provider_failover.text_chat_with_fallback 只有单一 prompt 通道（无 system_prompt 参数），
+        # 照 RuleAI 的做法把系统提示与任务提示合并进 prompt，系统提示在前、空行分隔。
+        system_prompt = str(getattr(self, "_system_prompt", "") or "").strip()
+        task_prompt = str(prompt or "").strip()
+        merged_prompt = f"{system_prompt}\n\n{task_prompt}" if system_prompt else task_prompt
+        trace_label = "UnifiedAI.process_turn"
         try:
-            response = await text_chat_with_fallback(
-                prompt=prompt,
-                system_prompt=self._system_prompt,
+            outcome = await text_chat_with_fallback(
+                context=self.context,
                 primary_provider_id=self.provider_name,
                 fallback_provider_ids=self.fallback_provider_names,
-                engine=self.engine,
-                layer="unified_ai",
-                context=self.context,
+                prompt=merged_prompt,
+                contexts=[],
+                trace_label=trace_label,
                 custom_api=custom_api,
             )
-            used = getattr(response, "provider_id", None) or self.provider_name
-            text = response.completion_text if hasattr(response, "completion_text") else str(response)
+            llm_response = outcome.response
+            text = (
+                llm_response.completion_text
+                if hasattr(llm_response, "completion_text")
+                else str(llm_response)
+            )
+            metrics = getattr(outcome, "metrics", None) or {}
+            self._call_metrics[trace_label] = metrics
+            used = metrics.get("provider_id") or self.provider_name
             return text, used
-        except Exception as e:  # noqa: BLE001 —— failover 链整体失败，交调用方降级
+        except ProviderFailoverError as e:
+            self._call_metrics[trace_label] = getattr(e, "metrics", None) or {}
+            logger.error("[UnifiedAI] provider chain failed: %s", e)
+            raise
+        except Exception as e:  # noqa: BLE001 —— failover 链整体失败，交调用方处理
             logger.error("[UnifiedAI] provider chain failed: %s", e)
             raise
 

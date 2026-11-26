@@ -68,15 +68,17 @@ class FakeProvider:
 
 
 # ---------------- 一层（merge_mode）适配 ----------------
-# 一层模式下 UnifiedAI 走 provider_failover.text_chat_with_fallback 调模型，
-# 但当前 provider_failover 的签名与该调用点不一致（详见 BRIDGE_INFO["mismatches"]）。
-# 这里只在 harness 侧做转接，不改引擎文件。
+# 一层模式下 UnifiedAI 走 provider_failover.text_chat_with_fallback 调模型。
+# 这里**不再** monkeypatch UnifiedAI._call_provider / text_chat_with_fallback：
+# 真 _call_provider + 真 text_chat_with_fallback 全程参与，只在 provider registry
+# 这一层给出假 completion（FakeProvider.text_chat），因此调用签名一旦写错，
+# smoke 会当场炸出来（工单 C2）。UnifiedAI 用的 provider_id 与三层规则层同为
+# config["rule_ai_provider"]，所以 game.responses["rule"] 就是一层假回复的来源。
 
 BRIDGE_INFO = {
     "installed": False,
     "mismatches": [],
     "last_result": None,
-    "shims": [],
 }
 
 UNIFIED_JUDGMENT = {
@@ -121,40 +123,17 @@ def unified_reply(final_text="【一层冒烟】你环视昏暗的卧房，一�
     ])
 
 
-class _OutcomeShim:
-    """把 provider_failover.ProviderCallOutcome 适配成 UnifiedAI 期望的 response 形状。"""
-
-    def __init__(self, outcome):
-        self.outcome = outcome
-        self.completion_text = getattr(getattr(outcome, "response", None), "completion_text", "")
-        metrics = getattr(outcome, "metrics", None) or {}
-        self.provider_id = metrics.get("provider_id")
-        self.metrics = metrics
-        BRIDGE_INFO["shims"].append({"provider_id": self.provider_id, "chars": len(self.completion_text)})
-
-
 def install_unified_bridge():
-    """幂等：让 UnifiedAI 的调用点与本仓 provider_failover 的实际签名对接。仅存在于 harness。"""
+    """幂等：一层适配只做「记录」，不再替换 UnifiedAI 的调用点。
+
+    真 _call_provider + 真 text_chat_with_fallback 必须走完（签名/返回值错就炸），
+    假 completion 只在 provider registry 层（FakeProvider.text_chat）给出。
+    这里仅给 UnifiedAI.process_turn 套一层记录器，供 smoke 断言返回结构。
+    """
     if BRIDGE_INFO["installed"]:
         return BRIDGE_INFO
     load_package()
-    failover = importlib.import_module(f"{PACKAGE_NAME}.ai_layers.provider_failover")
     unified_module = importlib.import_module(f"{PACKAGE_NAME}.ai_layers.unified_ai")
-    real = failover.text_chat_with_fallback
-
-    async def bridge(*, prompt, system_prompt=None, primary_provider_id=None, fallback_provider_ids=None,
-                     engine=None, layer=None, context=None, **_unused):
-        outcome = await real(
-            context=context,
-            primary_provider_id=primary_provider_id,
-            fallback_provider_ids=fallback_provider_ids,
-            prompt=prompt,
-            contexts=[],
-            trace_label=layer or "unified_ai",
-        )
-        return _OutcomeShim(outcome)
-
-    unified_module.text_chat_with_fallback = bridge
 
     unified_cls = unified_module.UnifiedAI
     if not getattr(unified_cls, "_smoke_wrapped", False):
@@ -168,12 +147,7 @@ def install_unified_bridge():
         process_turn._smoke_wrapped = True
         unified_cls.process_turn = process_turn
 
-    BRIDGE_INFO["mismatches"] = [
-        "UnifiedAI._call_provider 传 system_prompt/engine/layer/context，"
-        "provider_failover.text_chat_with_fallback 要求 contexts/trace_label（无 system_prompt）→ TypeError",
-        "UnifiedAI 读 response.completion_text / response.provider_id，"
-        "但 text_chat_with_fallback 返回 ProviderCallOutcome(.response/.metrics) → 正文变成对象 repr",
-    ]
+    BRIDGE_INFO["mismatches"] = []
     BRIDGE_INFO["installed"] = True
     return BRIDGE_INFO
 

@@ -693,20 +693,49 @@ class TheCallOfAIPlugin:
                 }
                 self._start_progress_step(session_id, "story", "统一AI 正在处理")
                 unified_trace_id = f"{session_id}:unified"
-                try:
-                    result = await self.unified_ai.process_turn(
-                        player_input,
-                        state,
-                        module_data,
-                        history,
-                        program_prepass,
-                        custom_api=custom_api,
+                # 失败姿态（主开发者定的）：大不了就重试 —— 先整轮重跑一次；
+                # 两次都失败就按三层路径 RuleAI 失败的做法把错误抛出这一接缝，不许吞成空回合。
+                result = None
+                unified_error = ""
+                for _attempt in (1, 2):
+                    try:
+                        result = await self.unified_ai.process_turn(
+                            player_input,
+                            state,
+                            module_data,
+                            history,
+                            program_prepass,
+                            custom_api=custom_api,
+                        )
+                    except Exception as exc:
+                        logger.error(f"[The Call of AI] 统一AI调用失败（第 {_attempt} 次）: {exc}")
+                        unified_error = str(exc) or type(exc).__name__
+                        result = {"ok": False, "judgment": {}, "final_text": "", "review": {"error": str(exc)}}
+                    else:
+                        if not isinstance(result, dict):
+                            unified_error = "返回结构不是 dict"
+                            result = {"ok": False, "judgment": {}, "final_text": "", "review": {}}
+                        elif not result.get("ok"):
+                            _review = result.get("review")
+                            unified_error = (
+                                str(_review.get("error")).strip()
+                                if isinstance(_review, dict) and _review.get("error")
+                                else "判定块缺失或解析失败"
+                            )
+                        elif not str(result.get("final_text") or "").strip():
+                            # 判定成功但正文为空 = 「成功但无叙事」空回合，同样按失败重试
+                            unified_error = "未产出正文（final_text 为空）"
+                        else:
+                            unified_error = ""
+                    if not unified_error:
+                        break
+                    if _attempt == 1:
+                        logger.warning(f"[The Call of AI] 统一AI处理失败，整轮重试一次: {unified_error}")
+                        self._start_progress_step(session_id, "story", "统一AI 重试中")
+                        continue
+                    raise RuntimeError(
+                        f"统一AI处理失败：{unified_error or '未产出可用的判定与正文'}，请使用重试按钮。"
                     )
-                except Exception as exc:  # 统一AI失败时按空判定继续走公共尾巴
-                    logger.error(f"[The Call of AI] 统一AI调用失败: {exc}")
-                    result = {"ok": False, "judgment": {}, "final_text": "", "review": {"error": str(exc)}}
-                if not isinstance(result, dict):
-                    result = {"ok": False, "judgment": {}, "final_text": "", "review": {}}
                 try:
                     _metric = (
                         self.unified_ai.pop_call_metric(unified_trace_id)
@@ -1849,7 +1878,11 @@ class TheCallOfAIPlugin:
         if step_key == "narrative":
             return self.narrative_ai.pop_call_metric(trace_id) if self.narrative_ai else {}
         if step_key == "story":
-            return self.story_ai.pop_call_metric(trace_id) if self.story_ai else {}
+            metric = self.story_ai.pop_call_metric(trace_id) if self.story_ai else {}
+            if not metric and getattr(self, "unified_ai", None):
+                # 一层模式（merge_mode）下 "story" 槽位由 UnifiedAI 承担，指标存在它那里
+                metric = self.unified_ai.pop_call_metric(trace_id)
+            return metric or {}
         return {}
 
     def _start_progress_step(self, session_id: str, step_key: str, message: str = ""):
