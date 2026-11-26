@@ -24,6 +24,9 @@
   const VERT = 'attribute vec2 p;varying vec2 v;void main(){v=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}';
   const FRAG = 'precision mediump float;varying vec2 v;uniform sampler2D t;void main(){vec3 c=texture2D(t,vec2(v.x*0.5,v.y)).rgb;float a=texture2D(t,vec2(0.5+v.x*0.5,v.y)).r;gl_FragColor=vec4(c,a);}';
 
+  // 视频与静态外框（assets/outer-frame-video.png，取自 frame-waiting 首帧）之间用透明度过渡，避免起停跳变
+  const FADE_MS = 450;
+
   const BLINK_MIN = 25000;
   const BLINK_MAX = 50000;
 
@@ -35,6 +38,8 @@
     videos: {},        // name -> HTMLVideoElement
     broken: {},        // name -> true（素材加载失败）
     mode: 'idle',      // idle | waiting | blink
+    fading: null,      // stop() 后淡出期间继续绘制的片名
+    fadeTimer: 0,
     raf: 0,
     blinkTimer: 0,
     failed: false,
@@ -65,6 +70,8 @@
     canvas.id = 'frame-anim';
     canvas.setAttribute('aria-hidden', 'true');
     Object.assign(canvas.style, {
+      opacity: '0',
+      transition: `opacity ${FADE_MS}ms ease`,
       position: 'absolute',
       left: '0',
       top: '0',
@@ -196,12 +203,12 @@
       return; // 视频尚未可作纹理源
     }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    if (S.canvas.style.display === 'none') S.canvas.style.display = 'block';
+
   }
 
   function tick() {
     S.raf = 0;
-    const name = S.mode;
+    const name = S.mode === 'idle' ? S.fading : S.mode;
     if (name !== 'waiting' && name !== 'blink') return;
     const video = S.videos[name];
     if (video) draw(video);
@@ -229,6 +236,8 @@
     if (!S.gl) return;
     const video = ensureVideo(name);
     if (!video || S.broken[name]) return;
+    if (S.fadeTimer) { window.clearTimeout(S.fadeTimer); S.fadeTimer = 0; }
+    S.fading = null;
     S.mode = name;
     layoutCanvas();
     video.loop = (name === 'waiting'); // 等待片 8 秒必须循环：真回合等待以分钟计，播一遍就冻住等于没有动画（2026-11-27 线上验收实测）
@@ -236,17 +245,30 @@
     const promise = video.play();
     if (promise && typeof promise.catch === 'function') promise.catch(() => {});
     startLoop(name);
+    S.canvas.style.display = 'block';
+    void S.canvas.offsetWidth;   // 先落定 display，透明度过渡才会生效
+    S.canvas.style.opacity = '1';
   }
 
+  // 淡出后再停：淡出期间视频继续播放并绘制，静态外框从下面逐渐露出
   function stop() {
     const name = S.mode;
     S.mode = 'idle';
-    stopLoop();
-    if (S.canvas) S.canvas.style.display = 'none';
-    const video = S.videos[name];
-    if (video) {
-      try { video.pause(); } catch (err) { /* 忽略 */ }
-    }
+    if (!S.canvas || (name !== 'waiting' && name !== 'blink')) { stopLoop(); return; }
+    S.fading = name;
+    S.canvas.style.opacity = '0';
+    if (S.fadeTimer) window.clearTimeout(S.fadeTimer);
+    S.fadeTimer = window.setTimeout(() => {
+      S.fadeTimer = 0;
+      if (S.mode !== 'idle') return;   // 淡出期间又开始播放
+      S.fading = null;
+      stopLoop();
+      S.canvas.style.display = 'none';
+      const video = S.videos[name];
+      if (video) {
+        try { video.pause(); } catch (err) { /* 忽略 */ }
+      }
+    }, FADE_MS);
   }
 
   // ── 眨眼：空闲时随机 25–50 秒播一遍，页面隐藏不播 ──────────────

@@ -24,7 +24,8 @@
     state: null,        // 最近一次 /state 的载荷
     gameState: null,    // state.game_state
     mapData: null,      // state.map_data
-    busy: false         // 等待态
+    busy: false,        // 等待态
+    gameOver: false     // 本局已结束：锁输入
   };
 
   // ── DOM 小工具 ────────────────────────────────────────────────
@@ -67,6 +68,59 @@
     return { ok: resp.ok, status: resp.status, network: false, data: data };
   }
 
+  // 玩家自带的 OpenAI 兼容接口（设置页写入 localStorage）；三项齐全才随请求发送，key 不进 console
+  function customApiPayload() {
+    let saved = null;
+    try { saved = JSON.parse(window.localStorage.getItem('tcoai-custom-api') || 'null'); } catch (err) { return null; }
+    if (!isPlainObject(saved)) return null;
+    const entry = {
+      base_url: String(saved.base_url || '').trim(),
+      api_key: String(saved.api_key || '').trim(),
+      model: String(saved.model || '').trim()
+    };
+    return entry.base_url && entry.api_key && entry.model ? { unified: entry } : null;
+  }
+
+  function withCustomApi(body) {
+    const custom = customApiPayload();
+    return custom ? Object.assign({}, body, { custom_api: custom }) : body;
+  }
+
+  // 试玩结束 / 额度用尽时的出路：打开「自定义模型接口」页（可填自己的接口，也可登录魔搭）
+  function ownQuotaActions() {
+    return [{
+      label: '用自己的额度玩',
+      onSelect: () => {
+        if (typeof window.tcoaiOpenCustomApi === 'function') window.tcoaiOpenCustomApi();
+      }
+    }];
+  }
+
+  function setGameOver(over) {
+    S.gameOver = !!over;
+    const input = document.getElementById('action-input');
+    const send = document.getElementById('send-button');
+    if (input) {
+      if (!input.dataset.placeholder) input.dataset.placeholder = input.placeholder || '';
+      input.disabled = S.gameOver;
+      input.placeholder = S.gameOver ? '本局已结束' : input.dataset.placeholder;
+    }
+    if (send) send.disabled = S.gameOver;
+  }
+
+  function showEnding(display) {
+    const paragraphs = [String(display.overlay_text || '本局到此结束。')];
+    if (display.trial_end) {
+      dialog({
+        title: String(display.display_name || '试玩结束'),
+        paragraphs: paragraphs,
+        actions: [{ label: '明天再来', onSelect: () => { setView('home'); loadHomeData(); } }].concat(ownQuotaActions())
+      });
+    } else {
+      dialog({ title: String(display.display_name || '结局'), paragraphs: paragraphs });
+    }
+  }
+
   function payloadOf(res) {
     return res && isPlainObject(res.data) ? res.data : {};
   }
@@ -95,9 +149,13 @@
     S.busy = !!busy;
     const input = document.getElementById('action-input');
     const send = document.getElementById('send-button');
-    if (input) input.disabled = !!busy;
+    if (input) {
+      if (!input.dataset.placeholder) input.dataset.placeholder = input.placeholder || '';
+      input.disabled = !!busy || S.gameOver;
+      input.placeholder = S.gameOver ? '本局已结束' : (busy ? '主持人正在叙述……' : input.dataset.placeholder);
+    }
     if (send) {
-      send.disabled = !!busy;
+      send.disabled = !!busy || S.gameOver;
       send.setAttribute('aria-busy', busy ? 'true' : 'false');
     }
     const anim = window.FrameAnim;
@@ -177,7 +235,7 @@
   async function startGame(forceNew) {
     const body = { module_index: S.moduleIndex };
     if (forceNew) body.force_new = true;
-    const res = await api('/start', { method: 'POST', body: body });
+    const res = await api('/start', { method: 'POST', body: withCustomApi(body) });
 
     if (res.status === 409 && !forceNew) {
       dialog({
@@ -191,10 +249,16 @@
       return;
     }
     if (!res.ok) {
-      const msg = payloadOf(res).error || ('开始游戏失败（HTTP ' + res.status + '）');
-      dialog({ title: '开始游戏', paragraphs: [String(msg)] });
+      const err = payloadOf(res);
+      const msg = err.error || ('开始游戏失败（HTTP ' + res.status + '）');
+      if (err.quota_exhausted) {
+        dialog({ title: '今日试玩已结束', paragraphs: [String(msg)], actions: [{ label: '知道了' }].concat(ownQuotaActions()) });
+      } else {
+        dialog({ title: '开始游戏', paragraphs: [String(msg)] });
+      }
       return;
     }
+    setGameOver(false);
     S.save = null;
     enterGame(payloadOf(res));
   }
@@ -296,14 +360,21 @@
       if (input) input.value = '';
     } else if (body.move_to) {
       const room = (S.mapData && S.mapData.locations && S.mapData.locations[body.move_to]) || null;
-      appendLine('user', '（前往' + ((room && room.display_name) || body.move_to) + '）');
+      const going = '（前往' + ((room && room.display_name) || body.move_to) + '）';
+      // 点地图时输入框里有字：一并交给主持人写移动与描写；没有字则只移动、不调用模型
+      const text = input ? String(input.value || '').trim() : '';
+      if (text) {
+        body.input = text;
+        if (input) input.value = '';
+      }
+      appendLine('user', going + text);
     } else {
       return;
     }
 
     setBusy(true);
     try {
-      const res = await api('/action', { method: 'POST', body: body });
+      const res = await api('/action', { method: 'POST', body: withCustomApi(body) });
       if (!res.ok) {
         const err = payloadOf(res);
         appendLine('assistant', err.error || ('行动失败（HTTP ' + res.status + '）'));
@@ -361,18 +432,25 @@
         S.gameState = data.game_state;
         try { renderProfile(data.game_state); } catch (err) { /* 忽略 */ }
       }
+      if (data.game_over) setGameOver(true);
+      if (isPlainObject(data.ending_display) && data.ending_display.display_name) showEnding(data.ending_display);
     }
     // 契约：结果落地后再 GET /state 刷新地图与个人信息（正文不重排）
     await refreshState({ messages: false });
   }
-  // ── 地图：#map-inner 只换数据源（样例图仅离线保留） ───────────
+  // ── 地图：#map-inner，按楼层分页、自动缩放铺满可见区 ───────────
+  // 只画玩家所在楼层；跨楼层的连接画成楼梯标记（可点）。节点按本层坐标范围等比缩放到
+  // 「地图」标签右侧的可见区，不需要拖动。可见区取自 .map::before 的裁剪多边形。
   const NS = 'http://www.w3.org/2000/svg';
+  const MAP_AREA = { left: 0.34, right: 0.9, top: 0.27, bottom: 0.92 };   // 占 #map-inner 的比例
+  const NODE_FRACTION = 0.30;   // 节点直径 = 地图高度 × 此比例
+  const FLOOR_NAMES = { '-1': '地下', 0: '地面', 1: '一楼', 2: '二楼', 3: '三楼' };
   let mapNodes = {};
-  const MAP_U = 170, MAP_W = 1520.64, MAP_H = 476.16, DESIGN_W = 1584;
-  let mapWorld = null, mapOffset = { x: 0, y: 0 }, mapPointer = null, suppressMapClick = false;
-  let mapCenterPoint = null;
+  let mapWorld = null;
 
-  function designPx(value) { return (value / DESIGN_W * 100) + 'cqw'; }
+  function floorName(floor) {
+    return FLOOR_NAMES[floor] || (floor + '层');
+  }
 
   function ensureMapWorld(host) {
     if (mapWorld) return;
@@ -380,51 +458,7 @@
     mapWorld.className = 'map-world';
     mapWorld.style.backgroundImage = host.style.getPropertyValue('--map-texture');
     host.append(mapWorld);
-    new ResizeObserver(() => {
-      const view = host.getBoundingClientRect();
-      if (view.width > 0 && view.height > 0 && mapCenterPoint) {
-        centerMap(host, mapWorld, mapCenterPoint, mapOffset.width, mapOffset.height);
-      }
-    }).observe(host);
-    host.addEventListener('pointerdown', (event) => {
-      if (event.button !== undefined && event.button !== 0) return;
-      mapPointer = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: mapOffset.x, startY: mapOffset.y };
-      suppressMapClick = false;
-      if (event.target.setPointerCapture) event.target.setPointerCapture(event.pointerId);
-    });
-    host.addEventListener('pointermove', (event) => {
-      if (!mapPointer || mapPointer.id !== event.pointerId) return;
-      const dx = event.clientX - mapPointer.x, dy = event.clientY - mapPointer.y;
-      if (Math.hypot(dx, dy) > 6) suppressMapClick = true;
-      if (suppressMapClick) setMapOffset(host, mapWorld, mapOffset.width, mapOffset.height, mapPointer.startX + dx, mapPointer.startY + dy);
-    });
-    const end = (event) => {
-      if (!mapPointer || mapPointer.id !== event.pointerId) return;
-      mapPointer = null;
-      window.setTimeout(() => { suppressMapClick = false; }, 0);
-    };
-    host.addEventListener('pointerup', end);
-    host.addEventListener('pointercancel', end);
-    host.addEventListener('click', (event) => {
-      if (!suppressMapClick) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }, true);
-  }
-
-  function setMapOffset(host, world, worldWidth, worldHeight, x, y) {
-    const view = host.getBoundingClientRect(), scale = document.getElementById('screen').getBoundingClientRect().width / DESIGN_W;
-    const width = worldWidth * scale, height = worldHeight * scale;
-    mapOffset.width = worldWidth; mapOffset.height = worldHeight;
-    mapOffset.x = width <= view.width ? (view.width - width) / 2 : Math.max(view.width - width, Math.min(0, x));
-    mapOffset.y = height <= view.height ? (view.height - height) / 2 : Math.max(view.height - height, Math.min(0, y));
-    world.style.transform = `translate(${mapOffset.x}px,${mapOffset.y}px)`;
-  }
-
-  function centerMap(host, world, point, worldWidth, worldHeight) {
-    if (!point) return;
-    const view = host.getBoundingClientRect(), scale = document.getElementById('screen').getBoundingClientRect().width / DESIGN_W;
-    setMapOffset(host, world, worldWidth, worldHeight, view.width / 2 - point.x * scale, view.height / 2 - point.y * scale);
+    new ResizeObserver(() => { if (S.mapData) renderMap(S.mapData); }).observe(host);
   }
 
   function mappingItem(id) {
@@ -434,7 +468,6 @@
   }
 
   // 真实 /state 的 map_position 是 {col,row}；样例 sample-graph 是 [col,row]。
-  // 两种都吃，缺坐标的地点退回中心，绝不因数据形状差异崩图。
   function colRowOf(location) {
     const pos = location && location.map_position;
     if (Array.isArray(pos)) return [Number(pos[0]) || 0, Number(pos[1]) || 0];
@@ -442,12 +475,9 @@
     return [0, 0];
   }
 
-  // 两条渲染路径共用绝对网格投影；不依据本次可见地点重新归一化。
-  function project(locations) {
-    const keys = Object.keys(locations);
-    const points = {};
-    keys.forEach((key) => { const [col, row] = colRowOf(locations[key]); points[key] = { x: (col + 0.6) * MAP_U, y: (row + 0.6) * MAP_U }; });
-    return points;
+  function floorOf(location) {
+    const floor = Number(location && location.floor);
+    return Number.isFinite(floor) ? floor : 0;
   }
 
   function reachableSet(mapData) {
@@ -479,135 +509,150 @@
     });
   }
 
+  // 把本层地点的 col/row 等比映射进可见区（像素，相对 #map-inner）
+  function layoutFloor(keys, locations, width, height, nodeSize) {
+    const area = {
+      x0: width * MAP_AREA.left + nodeSize / 2, x1: width * MAP_AREA.right - nodeSize / 2,
+      y0: height * MAP_AREA.top + nodeSize / 2, y1: height * MAP_AREA.bottom - nodeSize / 2
+    };
+    const coords = keys.map((key) => colRowOf(locations[key]));
+    const minC = Math.min(...coords.map((c) => c[0])), maxC = Math.max(...coords.map((c) => c[0]));
+    const minR = Math.min(...coords.map((c) => c[1])), maxR = Math.max(...coords.map((c) => c[1]));
+    const spanC = Math.max(maxC - minC, 1e-6), spanR = Math.max(maxR - minR, 1e-6);
+    const scale = Math.min((area.x1 - area.x0) / spanC, (area.y1 - area.y0) / spanR);
+    const offX = area.x0 + ((area.x1 - area.x0) - spanC * scale) / 2;
+    const offY = area.y0 + ((area.y1 - area.y0) - spanR * scale) / 2;
+    const points = {};
+    keys.forEach((key, i) => {
+      points[key] = {
+        x: keys.length === 1 ? (area.x0 + area.x1) / 2 : offX + (coords[i][0] - minC) * scale,
+        y: keys.length === 1 ? (area.y0 + area.y1) / 2 : offY + (coords[i][1] - minR) * scale
+      };
+    });
+    return points;
+  }
+
+  function makeNode(key, label, point, size, options) {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'component node' + (options.extraClass ? ' ' + options.extraClass : '');
+    node.setAttribute('data-wiring-map', 'node');
+    node.dataset.key = key;
+    Object.assign(node.style, {
+      left: point.x + 'px', top: point.y + 'px', width: size + 'px', height: size + 'px',
+      transform: 'translate(-50%,-50%)', backgroundImage: 'url("assets/node-circle.png")'
+    });
+    node.textContent = label;
+    node.setAttribute('aria-label', options.ariaLabel || label);
+    node.setAttribute('aria-disabled', String(!options.reachable));
+    node.classList.toggle('unreachable', !options.current && !options.reachable);
+    node.addEventListener('click', () => {
+      if (S.busy || options.current) return;
+      if (!reachableSet(S.mapData || {}).has(key)) return;
+      sendAction({ move_to: key });
+    });
+    return node;
+  }
+
   function renderMap(mapData) {
     const host = document.getElementById('map-inner');
     if (!host || !isPlainObject(mapData) || !isPlainObject(mapData.locations)) return false;
     const locations = mapData.locations;
-    const keys = Object.keys(locations);
-    if (!keys.length) return false;
+    const current = mapData.current_location;
+    if (!locations[current]) return false;
+    const width = host.clientWidth, height = host.clientHeight;
+    if (!width || !height) return false;
 
     hideSampleMap();
     ensureMapWorld(host);
     mapWorld.replaceChildren();
     mapNodes = {};
 
-    const nodeModel = mappingItem('node-1');
-    const nodeLocal = (nodeModel && nodeModel.target && nodeModel.target.local) || { y: 50.31, w: 7.03, h: 22.45 };
-    const plateModel = mappingItem('room-nameplate');
-    const plateLocal = (plateModel && plateModel.target && plateModel.target.local) || null;
-    const ringModel = mappingItem('selection-ring');
-    const ringLocal = (ringModel && ringModel.target && ringModel.target.local) || null;
-
-    const points = project(locations);
-    const coords = keys.map((key) => colRowOf(locations[key]));
-    const maxCol = Math.max(0, ...coords.map((pos) => pos[0]));
-    const maxRow = Math.max(0, ...coords.map((pos) => pos[1]));
-    const worldWidth = (maxCol + 1.2) * MAP_U;
-    const worldHeight = (maxRow + 1.2) * MAP_U;
-    mapWorld.style.width = designPx(worldWidth);
-    mapWorld.style.height = designPx(worldHeight);
-    mapWorld.style.backgroundSize = designPx(worldWidth) + ' ' + designPx(worldHeight);
-    mapOffset.width = worldWidth; mapOffset.height = worldHeight;
+    const floor = floorOf(locations[current]);
+    const keys = Object.keys(locations).filter((key) => floorOf(locations[key]) === floor);
+    const nodeSize = Math.round(height * NODE_FRACTION);
+    const points = layoutFloor(keys, locations, width, height, nodeSize);
     const reach = reachableSet(mapData);
-    const current = mapData.current_location;
-    const here = current && points[current] ? points[current] : null;
-    mapCenterPoint = here;
+    const edges = Array.isArray(mapData.edges) ? mapData.edges : [];
 
-    // 1) 路线
+    // 跨楼层连接 → 楼梯标记：优先放在连接点下方（下楼）/上方（上楼），放不下换另一侧，仍与节点重叠就横向错开
+    // 楼梯标记更小，允许用到可见区的真实上下边界（.map::before 裁剪多边形 23%–96%）
+    const top = height * 0.23 + nodeSize * 0.4, bottom = height * 0.96 - nodeSize * 0.4;
+    const taken = Object.values(points);
+    const clear = (pt) => taken.every((q) => Math.hypot(q.x - pt.x, q.y - pt.y) >= nodeSize * 0.9);
+    const placeStairs = (origin, down) => {
+      const dy = nodeSize * 0.75;
+      const tries = [];
+      [down ? dy : -dy, down ? -dy : dy].forEach((offY) => {
+        [0.55, 1.1, -0.55, -1.1].forEach((k) => tries.push({ x: origin.x + nodeSize * k, y: origin.y + offY }));
+      });
+      [1.1, -1.1].forEach((k) => tries.push({ x: origin.x + nodeSize * k, y: origin.y }));
+      const fit = tries.find((pt) => pt.y >= top && pt.y <= bottom && clear(pt));
+      const pick = fit || tries[0];
+      taken.push(pick);
+      return pick;
+    };
+    const stairs = [];
+    edges.forEach((edge) => {
+      if (!edge) return;
+      [[edge.from, edge.to], [edge.to, edge.from]].forEach(([here, there]) => {
+        if (points[here] && locations[there] && floorOf(locations[there]) !== floor) {
+          const down = floorOf(locations[there]) < floor;
+          stairs.push({ key: there, from: here, locked: edge.locked, down: down, point: placeStairs(points[here], down) });
+        }
+      });
+    });
+
+    // 1) 路线（本层 + 通往楼梯标记）
     const routes = document.createElementNS(NS, 'svg');
-    routes.id = 'wiring-routes';
     routes.setAttribute('data-wiring-map', 'routes');
     routes.classList.add('component', 'routes');
-    routes.setAttribute('viewBox', `0 0 ${worldWidth} ${worldHeight}`);
-    Object.assign(routes.style, { left: 0, top: 0, width: designPx(worldWidth), height: designPx(worldHeight) });
-    (Array.isArray(mapData.edges) ? mapData.edges : []).forEach((edge) => {
-      if (!edge) return;
-      const a = points[edge.from];
-      const b = points[edge.to];
-      if (!a || !b) return;
-      const line = document.createElementNS(NS, 'line');
+    routes.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    Object.assign(routes.style, { left: 0, top: 0, width: width + 'px', height: height + 'px' });
+    const line = (a, b, locked) => {
+      const el = document.createElementNS(NS, 'line');
       Object.entries({
-        x1: a.x, y1: a.y,
-        x2: b.x, y2: b.y,
-        stroke: '#d3b471', 'stroke-width': 3, 'stroke-dasharray': '9 8', 'stroke-linecap': 'round'
-      }).forEach(([key, value]) => line.setAttribute(key, value));
-      if (edge.locked) line.classList.add('locked');
-      routes.append(line);
+        x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+        stroke: '#d3b471', 'stroke-width': 1.5, 'stroke-dasharray': '4 4', 'stroke-linecap': 'round'
+      }).forEach(([k, v]) => el.setAttribute(k, v));
+      if (locked) el.classList.add('locked');
+      routes.append(el);
+    };
+    edges.forEach((edge) => {
+      if (edge && points[edge.from] && points[edge.to]) line(points[edge.from], points[edge.to], edge.locked);
     });
+    stairs.forEach((st) => line(points[st.from], st.point, st.locked));
     mapWorld.append(routes);
 
-    // 2) 选中光环
-    if (ringLocal && here) {
-      const ring = document.createElement('div');
-      ring.id = 'wiring-selection-ring';
-      ring.setAttribute('data-wiring-map', 'ring');
-      ring.className = 'component selection-indicator';
-      Object.assign(ring.style, {
-        left: designPx(here.x), top: designPx(here.y),
-        width: designPx(ringLocal.w * MAP_W / 100), height: designPx(ringLocal.h * MAP_H / 100),
-        transform: 'translate(-50%,-50%)', mixBlendMode: 'screen', zIndex: 2,
-        backgroundImage: 'url("assets/selection-ring.png")'
-      });
-      ring.setAttribute('aria-hidden', 'true');
-      mapWorld.append(ring);
-    }
-
-    // 3) 房间名牌（纵向偏移沿用 mapping 的 local.y 差）
-    if (plateLocal && here) {
-      const plate = document.createElement('div');
-      plate.id = 'wiring-room-nameplate';
-      plate.setAttribute('data-wiring-map', 'plate');
-      plate.className = 'component nameplate';
-      const dy = plateLocal.y - nodeLocal.y;
-      Object.assign(plate.style, {
-        left: designPx(here.x), top: designPx(here.y + dy * MAP_H / 100),
-        width: designPx(plateLocal.w * MAP_W / 100), height: designPx(plateLocal.h * MAP_H / 100),
-        transform: 'translate(-50%,-50%)',
-        backgroundImage: 'url("assets/nameplate.png")',
-        fontSize: ((plateModel.target.h || 0) * 2816 / 1584 * 0.52) + 'cqw',
-        zIndex: 5
-      });
-      plate.textContent = String((locations[current] && locations[current].display_name) || '');
-      mapWorld.append(plate);
-    }
-
-    // 4) 节点（点击相邻未锁 → move_to）
+    // 3) 节点
     keys.forEach((key) => {
       const room = locations[key] || {};
-      const point = points[key];
-      if (!point) return;
       const isCurrent = key === current;
       const known = isCurrent || !!room.visited;
-      const isReach = reach.has(key);
-
-      const node = document.createElement('button');
-      node.type = 'button';
-      node.className = 'component node';
-      node.setAttribute('data-wiring-map', 'node');
-      node.dataset.key = key;
-      Object.assign(node.style, {
-        left: designPx(point.x), top: designPx(point.y),
-        width: designPx(nodeLocal.w * MAP_W / 100), height: designPx(nodeLocal.h * MAP_H / 100),
-        transform: 'translate(-50%,-50%)',
-        backgroundImage: 'url("assets/node-circle.png")'
+      const name = String(room.display_name || key);
+      const node = makeNode(key, known ? name : '?', points[key], nodeSize, {
+        current: isCurrent, reachable: reach.has(key), ariaLabel: known ? name : '未探索地点',
+        extraClass: [isCurrent ? 'is-current' : (known ? '' : 'is-unknown'), name.length >= 4 && known ? 'is-long' : ''].join(' ').trim()
       });
-      node.textContent = isCurrent ? '' : (known ? String(room.display_name || key) : '?');
-      node.setAttribute('aria-label', known ? String(room.display_name || key) : '未探索地点');
       node.setAttribute('aria-current', isCurrent ? 'location' : 'false');
-      node.setAttribute('aria-disabled', String(!isReach));
-      node.classList.toggle('unreachable', !isCurrent && !isReach);
-      node.addEventListener('click', () => {
-        if (S.busy || isCurrent) return;
-        if (!reachableSet(S.mapData || {}).has(key)) return;
-        sendAction({ move_to: key });
-      });
       mapNodes[key] = node;
       mapWorld.append(node);
     });
+    stairs.forEach((st) => {
+      const room = locations[st.key] || {};
+      const name = room.visited ? String(room.display_name || st.key) : '?';
+      const node = makeNode(st.key, (st.down ? '↓' : '↑') + name, st.point, Math.round(nodeSize * 0.8), {
+        reachable: reach.has(st.key), ariaLabel: (st.down ? '下楼：' : '上楼：') + name, extraClass: 'is-stairs'
+      });
+      mapWorld.append(node);
+    });
 
-    if (here) centerMap(host, mapWorld, here, worldWidth, worldHeight);
-    else setMapOffset(host, mapWorld, worldWidth, worldHeight, mapOffset.x, mapOffset.y);
-
+    // 3) 楼层名
+    const badge = document.createElement('div');
+    badge.className = 'map-floor-badge';
+    badge.setAttribute('data-wiring-map', 'floor');
+    badge.textContent = floorName(floor);
+    mapWorld.append(badge);
     return true;
   }
   // ── 个人信息页：game_state → 现有文本槽 ──────────────────────
