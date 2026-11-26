@@ -938,6 +938,74 @@ def door_influence_sources(r: Report):
     r.eq(g.state["influence_dimensions"].get("butler_gaze"), True, "butler_gaze 由条件来源得出")
 
 
+# ---------------- 一层化（merge_mode）验收 ----------------
+
+
+@scenario("一层/单次调用回合")
+def one_layer_single_call(r: Report):
+    import harness
+
+    info = harness.install_unified_bridge()
+    g = Game(DOOR)
+    final_text = "【一层冒烟】你环视昏暗的卧房，一切如常。"
+    rounds_before = g.state["round_count"]
+    g.unified_turn("四处看看", reply=harness.unified_reply(final_text=final_text))
+    provider_calls = sum(int(getattr(p, "call_count", 0)) for p in g.plugin.provider_registry.get_all_providers())
+    r.eq(g.calls, ["rule"], "一层回合只调用模型 1 次（provider 名）")
+    r.eq(provider_calls, 1, "FakeProvider 调用计数恰好 = 1")
+    r.eq(rounds_before, 0, "回合前 round_count = 0")
+    r.eq(g.state["round_count"], 1, "回合成功推进 round_count")
+    r.eq((g.last or {}).get("narrative_result", {}).get("narrative"), final_text, "正文 = 假回复 final_text")
+    r.check(bool(g.update_state_calls), "update_state 被调用")
+    r.eq(len(g.update_state_calls), 1, "update_state 恰好调用 1 次")
+    r.eq((g.last or {}).get("telemetry", {}).get("message"), "统一AI 处理完成", "进度收尾为统一AI处理完成")
+    unified = info.get("last_result") or {}
+    r.eq(unified.get("ok"), True, "UnifiedAI 判定块解析成功（ok=True）")
+    r.eq(unified.get("final_text"), final_text, "UnifiedAI 返回 final_text 与假回复一致")
+    r.eq(set(unified.get("review") or {}), set(harness.UNIFIED_REVIEW_KEYS), "复查块五项齐全")
+    r.check((unified.get("judgment") or {}).get("input_type") == "action", "判定块被解析为 dict")
+    print(f"  [INFO] 模型调用计数 = {provider_calls}（g.calls={g.calls}）")
+    print(f"  [INFO] update_state 调用 = {len(g.update_state_calls)} 次，round_count {rounds_before} → {g.state['round_count']}")
+
+
+@scenario("一层/判定块过校验且状态可变")
+def one_layer_judgment_changes(r: Report):
+    import harness
+
+    harness.install_unified_bridge()
+    g = Game(DOOR)
+    judgment = dict(harness.UNIFIED_JUDGMENT)
+    judgment["effects"] = [{"type": "san_delta", "target": "player", "value": -2}]
+    hard_changes, dropped = g.main.validate_and_build_changes(judgment, g.sm.get_module_data(g.sid))
+    r.eq(dropped, [], "最小合法判定块的 effects 全部通过校验，无丢弃项")
+    r.eq(hard_changes.get("san_delta"), -2, "判定块能产出 hard_changes")
+    san_before = g.player["san"]
+    rounds_before = g.state["round_count"]
+    flags_before = dict(g.flags)
+    g.unified_turn("深呼吸", reply=harness.unified_reply(final_text="【一层冒烟】你深吸一口气。", judgment=judgment))
+    provider_calls = sum(int(getattr(p, "call_count", 0)) for p in g.plugin.provider_registry.get_all_providers())
+    r.eq(provider_calls, 1, "带效果的判定块同样只调用模型 1 次")
+    r.eq(g.state["round_count"], rounds_before + 1, "round_count 有变更")
+    changed = g.player["san"] != san_before or dict(g.flags) != flags_before
+    r.check(changed or bool(g.update_state_calls), "状态有变更或 update_state 被调用")
+    print(f"  [INFO] san {san_before} → {g.player['san']}；round_count {rounds_before} → {g.state['round_count']}；"
+          f"update_state {len(g.update_state_calls)} 次；调用计数 {provider_calls}")
+
+
+@scenario("一层/插件构造与加载路径")
+def one_layer_construct(r: Report):
+    import harness
+
+    harness.install_unified_bridge()
+    r.eq(harness.load_package().__name__, "tcoai.main", "load_package 返回插件模块")
+    g = Game(DOOR)
+    r.check(g.plugin is not None, "插件构造成功（构造 + initialize()）")
+    r.eq(g.state["current_location"], "master_bedroom", "initialize() 后会话可创建且状态可用")
+    g.unified_turn("观察", reply=harness.unified_reply())
+    r.check(getattr(g.plugin, "unified_ai", None) is not None, "一层模式下 UnifiedAI 已懒构造")
+    print("  [INFO] 构造 + initialize() OK")
+
+
 def main(argv):
     filters = argv[1:]
     report = Report()

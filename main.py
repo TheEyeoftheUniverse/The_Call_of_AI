@@ -16,6 +16,14 @@ from .ai_layers.rule_ai import RuleAI
 from .ai_layers.rhythm_ai import RhythmAI
 from .ai_layers.narrative_ai import NarrativeAI
 from .ai_layers.story_ai import StoryAI
+from .ai_layers.unified_ai import UnifiedAI
+from .ai_layers.unified_apply import (
+    validate_and_build_changes,
+    extract_memory_delta,
+    extract_companion_commands,
+    validate_rule_proposals,
+    apply_rule_overlay,
+)
 from .webui.server import create_trpg_app, start_webui_server
 
 import json
@@ -53,6 +61,7 @@ class TheCallOfAIPlugin:
         self.rhythm_ai = None
         self.narrative_ai = None
         self.story_ai = None
+        self.unified_ai = None  # 一层模式（merge_mode）用，懒构造
         self._webui_task = None
         self._webui_shutdown_event = None
         self._action_progress = {}
@@ -619,6 +628,10 @@ class TheCallOfAIPlugin:
         if merge_mode and retry_from in ("rhythm", "narrative"):
             retry_from = "story"
 
+        # 一层模式（merge_mode）下 retry_from 一律按整轮重跑处理（忽略 rhythm/story 阶段值）
+        if merge_mode and retry_from:
+            retry_from = None
+
         logger.info(f"[The Call of AI] 开始处理玩家行动: {player_input}, move_to: {move_to}, retry_from: {retry_from}, merge_mode: {merge_mode}")
         self._begin_action_progress(session_id, player_input, move_to, merge_mode=merge_mode)
 
@@ -656,6 +669,248 @@ class TheCallOfAIPlugin:
                     "retry_from_hint": "rule",
                 }
                 cache = self._last_action_cache[session_id]
+
+            # ===== 一层模式（merge_mode）：UnifiedAI 单次调用 + 直接送公共结算尾巴 =====
+            if merge_mode:
+                if not getattr(self, "unified_ai", None):
+                    self.unified_ai = UnifiedAI(
+                        self.provider_registry,
+                        self.plugin_config.get("rule_ai_provider", "") or None,
+                        self.plugin_config,
+                        fallback_provider_names=list(self.plugin_config.get("rule_ai_provider_fallbacks") or []),
+                        engine=self.engine,
+                    )
+                # 用接缝处已有的预检产物组装 program_prepass（能映射几个映射几个，映射不到的键不传，由 UnifiedAI 补安全空值）
+                state_snapshot = {}
+                try:
+                    state_snapshot = copy.deepcopy(state)
+                except Exception:
+                    state_snapshot = state if isinstance(state, dict) else {}
+                program_prepass = {
+                    "move_check": move_check_result or {},
+                    "pursuit_activated": (cache.get("hard_changes") or {}).get("pursuit") or {},
+                    "state_snapshot": state_snapshot,
+                }
+                self._start_progress_step(session_id, "story", "统一AI 正在处理")
+                unified_trace_id = f"{session_id}:unified"
+                try:
+                    result = await self.unified_ai.process_turn(
+                        player_input,
+                        state,
+                        module_data,
+                        history,
+                        program_prepass,
+                        custom_api=custom_api,
+                    )
+                except Exception as exc:  # 统一AI失败时按空判定继续走公共尾巴
+                    logger.error(f"[The Call of AI] 统一AI调用失败: {exc}")
+                    result = {"ok": False, "judgment": {}, "final_text": "", "review": {"error": str(exc)}}
+                if not isinstance(result, dict):
+                    result = {"ok": False, "judgment": {}, "final_text": "", "review": {}}
+                try:
+                    _metric = (
+                        self.unified_ai.pop_call_metric(unified_trace_id)
+                        if hasattr(self.unified_ai, "pop_call_metric")
+                        else {}
+                    )
+                except Exception:
+                    _metric = {}
+                try:
+                    self._finish_progress_step(session_id, "story", _metric, "统一AI处理完成")
+                except Exception:
+                    logger.debug("[The Call of AI] 一层模式进度步骤收尾失败（忽略）")
+
+                hard_changes = {}
+                _dropped = []
+                if result.get("ok"):
+                    hard_changes, _dropped = validate_and_build_changes(result.get("judgment") or {}, module_data)
+                    if not isinstance(hard_changes, dict):
+                        hard_changes = {}
+                final_text = result.get("final_text") or ""
+                logger.info(f"[The Call of AI] 一层模式结果: ok={result.get('ok')} dropped={_dropped}")
+
+                judgment = result.get("judgment") or {}
+                if not isinstance(judgment, dict):
+                    judgment = {}
+
+                # 收尾接线 #7：复查块落 cache（与 rhythm_result 同级），供个人信息页信息 tab 读取
+                cache["unified_review"] = result.get("review") or {}
+
+                # 公共尾巴所需的变量接缝（一层模式下规则层/节奏层产物均为空）
+                rule_plan = {"normalized_action": {}, "feasibility": {"ok": True, "reason": None}, "check": {"required": False}}
+                rule_result = {}
+                sancheck_result = None
+                rhythm_result = {}
+                merged_narrative_result = {"narrative": final_text, "summary": (final_text or "")[:120]}
+
+                # 收尾接线 #4：对话记忆抽取（清单 #27）→ 填 rhythm_result["npc_memory_updates"]，
+                # 之后走的仍是三层路径同一个 _apply_memory_updates 入口
+                memory_delta = extract_memory_delta(judgment) if judgment else {}
+                cache["unified_memory_delta"] = memory_delta
+                memory_npc = ""
+                _direction = judgment.get("direction")
+                if isinstance(_direction, dict):
+                    memory_npc = str(_direction.get("focus_npc") or "").strip()
+                if not memory_npc:
+                    _attitude_updates = judgment.get("npc_attitude_updates")
+                    if isinstance(_attitude_updates, dict) and len(_attitude_updates) == 1:
+                        memory_npc = str(next(iter(_attitude_updates)))
+                if not memory_npc:
+                    # 再退一步：判定块 normalized_action.target 命中模组 NPC 名则算本轮对话对象
+                    _normalized = judgment.get("normalized_action")
+                    _target = str((_normalized or {}).get("target") or "").strip() if isinstance(_normalized, dict) else ""
+                    _module_npcs = (module_data or {}).get("npcs")
+                    if _target and isinstance(_module_npcs, dict) and _target in _module_npcs:
+                        memory_npc = _target
+                if not memory_npc and isinstance(state, dict):
+                    # 最后兜底：当前场景内唯一在场 NPC 视为本轮记忆归属
+                    _here = str(state.get("current_location") or "").strip()
+                    _npcs_runtime = (state.get("world_state") or {}).get("npcs") or {}
+                    _present = [
+                        str(name) for name, runtime in _npcs_runtime.items()
+                        if isinstance(runtime, dict) and _here and str(runtime.get("location") or "").strip() == _here
+                    ]
+                    if len(_present) == 1:
+                        memory_npc = _present[0]
+                if memory_npc and any(
+                    memory_delta.get(k)
+                    for k in ("player_facts", "topics_discussed", "answered_questions", "promises")
+                ):
+                    rhythm_result["npc_memory_updates"] = {memory_npc: memory_delta}
+                    logger.info(f"[The Call of AI] 一层模式记忆增量: npc={memory_npc} delta={memory_delta}")
+                elif judgment:
+                    logger.debug(f"[The Call of AI] 一层模式无可落位记忆增量（focus_npc={memory_npc!r}）: {memory_delta}")
+
+                # 收尾接线 #5：同伴指令 —— 与三层路径同一落位方式（set_companion_state + hard_changes.npc_updates）
+                companion_commands = extract_companion_commands(judgment) if judgment else []
+                cache["unified_companion_commands"] = companion_commands
+                for _cmd in companion_commands:
+                    cmd_target = str(_cmd.get("npc_name") or "").strip()
+                    cmd_action = str(_cmd.get("command") or "").strip().lower()
+                    if not cmd_target or not cmd_action:
+                        continue
+                    # 与三层路径同一门槛：只 follow/wait/bait 走 set_companion_state
+                    # （extract_companion_commands 还放行 search/return，本引擎无对应模式，记日志跳过）
+                    if cmd_action not in ("follow", "wait", "bait"):
+                        logger.info(
+                            f"[The Call of AI] 一层模式同伴指令 {cmd_target}->{cmd_action} 无对应同伴模式，跳过"
+                        )
+                        continue
+                    companion_result = self.session_manager.set_companion_state(
+                        session_id, cmd_target, cmd_action, _cmd
+                    )
+                    logger.info(
+                        f"[The Call of AI] 一层模式同伴指令: {cmd_target} -> {cmd_action}, 结果: {companion_result}"
+                    )
+                    if isinstance(companion_result, dict) and companion_result.get("success"):
+                        npc_update = hard_changes.setdefault("npc_updates", {}).setdefault(cmd_target, {})
+                        npc_update["companion_mode"] = cmd_action
+                        npc_update["companion_state"] = cmd_action
+                        npc_update["companion_task"] = companion_result.get("task", {})
+
+                # 收尾接线 #6：AI 规则提案 → 过验的落到本局存档 ai_rule_overlay（基底 module 不动）
+                if judgment:
+                    rule_proposals, proposal_dropped = validate_rule_proposals(judgment)
+                    if proposal_dropped:
+                        logger.info(f"[The Call of AI] 一层模式规则提案被丢弃: {proposal_dropped}")
+                    if rule_proposals:
+                        current_overlay = state.get("ai_rule_overlay") if isinstance(state, dict) else None
+                        current_overlay = current_overlay if isinstance(current_overlay, dict) else {}
+                        new_overlay, overlay_ledger = apply_rule_overlay(
+                            current_overlay, rule_proposals, module_data
+                        )
+                        if isinstance(state, dict):
+                            state["ai_rule_overlay"] = new_overlay
+                        rejected = [x for x in overlay_ledger if not x.get("accepted")]
+                        if rejected:
+                            logger.info(f"[The Call of AI] 一层模式规则 overlay 未采纳: {rejected}")
+                        logger.info(
+                            f"[The Call of AI] 一层模式规则 overlay: accepted="
+                            f"{[x.get('name') for x in overlay_ledger if x.get('accepted')]}"
+                        )
+
+                soft_changes = {}
+                merged_changes = self._merge_world_changes(hard_changes, soft_changes)
+                self._apply_memory_updates(rhythm_result, merged_changes)
+                merged_changes = self._merge_world_changes(
+                    merged_changes,
+                    self._derive_cross_wall_overhear_changes(player_input, rule_plan, state, module_data),
+                )
+                self._apply_trust_changes(rhythm_result, module_data, merged_changes, state)
+                self._apply_soft_state_updates(rhythm_result, merged_changes, state)
+                self._apply_npc_descriptor_updates(rhythm_result, merged_changes, state)
+                rhythm_result["feasible"] = bool(rule_plan.get("feasibility", {}).get("ok", True))
+                if not rhythm_result.get("hint"):
+                    rhythm_result["hint"] = rule_plan.get("feasibility", {}).get("reason")
+                rhythm_result["location_context"] = rule_plan.get("location_context", {})
+                rhythm_result["object_context"] = rule_plan.get("object_context")
+                rhythm_result["npc_context"] = rhythm_result.get("npc_context") or rule_plan.get("npc_context", {})
+                if isinstance(pending_npc_report, dict) and pending_npc_report.get("delivered"):
+                    rhythm_result = self._inject_pending_npc_report_into_rhythm_result(
+                        rhythm_result, pending_npc_report, module_data
+                    )
+                rhythm_result["soft_world_changes"] = soft_changes
+                rhythm_result["world_changes"] = merged_changes
+
+                # 更新游戏状态（与三层模式公共尾巴同一入口）
+                runtime_changes = self.session_manager.update_state(session_id, rhythm_result) or {}
+                if runtime_changes:
+                    active_note = str(runtime_changes.get("movement_note") or "").strip()
+                    if active_note and not rhythm_result.get("hint"):
+                        rhythm_result["hint"] = active_note
+                    rhythm_result["world_changes"] = self._merge_world_changes(
+                        rhythm_result["world_changes"], runtime_changes
+                    )
+                state = self.session_manager.get_session(session_id)
+                self._refresh_rhythm_runtime_context(
+                    session_id,
+                    rhythm_result,
+                    module_data,
+                    player_input=player_input,
+                    rule_plan=rule_plan,
+                )
+
+                ending = self.session_manager.resolve_turn_ending(
+                    session_id, rhythm_result, location_entered=bool(move_to)
+                )
+                if ending:
+                    self._skip_progress_step(session_id, "narrative", "结局触发，跳过文案AI")
+                    cache["retry_from_hint"] = None
+                    return self._finalize_action_result(
+                        session_id,
+                        {
+                            "rule_plan": rule_plan,
+                            "rule_result": rule_result,
+                            "hard_changes": hard_changes,
+                            "rhythm_result": rhythm_result,
+                            "narrative_result": {"narrative": ending["text"], "summary": "结局触发"},
+                            "sancheck_result": sancheck_result,
+                            "game_state": state,
+                        },
+                        message="结局触发",
+                    )
+
+                cache["rhythm_result"] = rhythm_result
+                cache["hard_changes"] = hard_changes
+                cache["retry_from_hint"] = None
+                self._cache_step_progress(session_id, cache, ["story"])
+
+                narrative_result = merged_narrative_result
+                cache["narrative_result"] = narrative_result
+                return self._finalize_action_result(
+                    session_id,
+                    {
+                        "rule_plan": rule_plan,
+                        "rule_result": rule_result,
+                        "hard_changes": hard_changes,
+                        "rhythm_result": rhythm_result,
+                        "narrative_result": narrative_result,
+                        "sancheck_result": sancheck_result,
+                        "move_check_result": move_check_result,
+                        "game_state": state,
+                    },
+                    message="统一AI 处理完成",
+                )
 
             # ===== 规则AI阶段 =====
             if retry_from in ("rhythm", "narrative", "story"):

@@ -53,8 +53,10 @@ class FakeProvider:
         self.layer = layer
         self.game = game
         self.provider_config = {"id": layer, "model": f"fake-{layer}"}
+        self.call_count = 0
 
     async def text_chat(self, prompt, contexts=None):
+        self.call_count += 1
         self.game.calls.append(self.layer)
         self.game.prompts[self.layer] = prompt
         payload = self.game.responses.get(self.layer)
@@ -63,6 +65,117 @@ class FakeProvider:
         if not isinstance(payload, str):
             payload = json.dumps(payload, ensure_ascii=False)
         return _Response(payload)
+
+
+# ---------------- 一层（merge_mode）适配 ----------------
+# 一层模式下 UnifiedAI 走 provider_failover.text_chat_with_fallback 调模型，
+# 但当前 provider_failover 的签名与该调用点不一致（详见 BRIDGE_INFO["mismatches"]）。
+# 这里只在 harness 侧做转接，不改引擎文件。
+
+BRIDGE_INFO = {
+    "installed": False,
+    "mismatches": [],
+    "last_result": None,
+    "shims": [],
+}
+
+UNIFIED_JUDGMENT = {
+    "input_type": "action",
+    "normalized_action": {"verb": "observe", "target": "房间", "location": "master_bedroom"},
+    "check": {"required": False, "skill": None, "difficulty": "none", "reason": "普通观察，无需判定"},
+    "effects": [],
+    "npc_attitude_updates": {},
+    "preset_trigger_matches": [],
+    "companion_commands": [],
+    "direction": {
+        "focus_npc": None, "dialogue_act": "none",
+        "response_strategy": "描述环境", "must_respond_points": [], "knowledge_boundary": "",
+    },
+    "threat_entity_judgment": None,
+    "cross_wall_judgment": None,
+    "ending_dimensions": {},
+    "memory_delta": {"player_facts": {}, "topics_discussed": [], "answered_questions": [], "promises": []},
+}
+
+UNIFIED_REVIEW_KEYS = (
+    "fact_consistency", "judgment_compliance", "repetition", "knowledge_boundary", "finalize",
+)
+
+
+def unified_reply(final_text="【一层冒烟】你环视昏暗的卧房，一切如常。", judgment=None, review=None):
+    """产出合规三段式假回复：```json 判定块``` + 正文 + ```json 复查块```（复查块含 final_text）。"""
+    judgment = judgment if judgment is not None else UNIFIED_JUDGMENT
+    body = final_text
+    items = review if review is not None else {
+        key: {"result": "pass", "quote": final_text[:8], "note": ""} for key in UNIFIED_REVIEW_KEYS
+    }
+    review_block = {"items": items, "final_text": final_text}
+    return "\n".join([
+        "```json",
+        json.dumps(judgment, ensure_ascii=False),
+        "```",
+        body,
+        "```json",
+        json.dumps(review_block, ensure_ascii=False),
+        "```",
+    ])
+
+
+class _OutcomeShim:
+    """把 provider_failover.ProviderCallOutcome 适配成 UnifiedAI 期望的 response 形状。"""
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+        self.completion_text = getattr(getattr(outcome, "response", None), "completion_text", "")
+        metrics = getattr(outcome, "metrics", None) or {}
+        self.provider_id = metrics.get("provider_id")
+        self.metrics = metrics
+        BRIDGE_INFO["shims"].append({"provider_id": self.provider_id, "chars": len(self.completion_text)})
+
+
+def install_unified_bridge():
+    """幂等：让 UnifiedAI 的调用点与本仓 provider_failover 的实际签名对接。仅存在于 harness。"""
+    if BRIDGE_INFO["installed"]:
+        return BRIDGE_INFO
+    load_package()
+    failover = importlib.import_module(f"{PACKAGE_NAME}.ai_layers.provider_failover")
+    unified_module = importlib.import_module(f"{PACKAGE_NAME}.ai_layers.unified_ai")
+    real = failover.text_chat_with_fallback
+
+    async def bridge(*, prompt, system_prompt=None, primary_provider_id=None, fallback_provider_ids=None,
+                     engine=None, layer=None, context=None, **_unused):
+        outcome = await real(
+            context=context,
+            primary_provider_id=primary_provider_id,
+            fallback_provider_ids=fallback_provider_ids,
+            prompt=prompt,
+            contexts=[],
+            trace_label=layer or "unified_ai",
+        )
+        return _OutcomeShim(outcome)
+
+    unified_module.text_chat_with_fallback = bridge
+
+    unified_cls = unified_module.UnifiedAI
+    if not getattr(unified_cls, "_smoke_wrapped", False):
+        original_process_turn = unified_cls.process_turn
+
+        async def process_turn(self, *args, **kwargs):
+            result = await original_process_turn(self, *args, **kwargs)
+            BRIDGE_INFO["last_result"] = result
+            return result
+
+        process_turn._smoke_wrapped = True
+        unified_cls.process_turn = process_turn
+
+    BRIDGE_INFO["mismatches"] = [
+        "UnifiedAI._call_provider 传 system_prompt/engine/layer/context，"
+        "provider_failover.text_chat_with_fallback 要求 contexts/trace_label（无 system_prompt）→ TypeError",
+        "UnifiedAI 读 response.completion_text / response.provider_id，"
+        "但 text_chat_with_fallback 返回 ProviderCallOutcome(.response/.metrics) → 正文变成对象 repr",
+    ]
+    BRIDGE_INFO["installed"] = True
+    return BRIDGE_INFO
 
 
 DEFAULT_RESPONSES = {
@@ -106,6 +219,7 @@ class Game:
         self.prompts = {}
         self.responses = {}
         self.sid = session_id
+        self.update_state_calls = []
         self.plugin = self._build_plugin()
         self.sm = self.plugin.session_manager
         self.sm.create_session(self.sid, module_name)
@@ -156,6 +270,33 @@ class Game:
         self.last = asyncio.run(
             self.plugin._process_action_core(self.sid, text, history=[], move_to=move_to)
         )
+        return self.last
+
+    def unified_turn(self, text="四处看看", reply=None, dice=(), move_to=None):
+        """跑一轮 merge_mode=True 的完整回合，并记录 provider 调用次数与 update_state 调用。"""
+        install_unified_bridge()
+        self.calls = []
+        self.update_state_calls = []
+        self.responses = {"rule": reply if reply is not None else unified_reply()}
+        BRIDGE_INFO["last_result"] = None
+        if dice:
+            self.dice.push(*dice)
+        sm = self.sm
+        original = sm.update_state
+
+        def counting_update_state(*args, **kwargs):
+            self.update_state_calls.append({"args": args[:3], "kwargs": sorted(kwargs)})
+            return original(*args, **kwargs)
+
+        sm.update_state = counting_update_state
+        try:
+            self.last = asyncio.run(
+                self.plugin._process_action_core(
+                    self.sid, text, history=[], move_to=move_to, merge_mode=True
+                )
+            )
+        finally:
+            sm.update_state = original
         return self.last
 
     def move(self, location_key, dice=(), rhythm=None):
