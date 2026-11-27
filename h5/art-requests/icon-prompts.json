@@ -22,5 +22,9 @@
  "mapicons": [
   "ref_skill.png",
   "A sprite sheet laid out as a 4 column by 3 row grid of 12 separate game UI icons, evenly spaced, each icon centered in its own cell with generous empty margin around it. No text, no letters, no numbers, no labels, no grid lines, no cell borders. The background is one perfectly flat solid dark brown color #2A1D12 everywhere, with no texture, no vignette and no shadows on it. Style: match the reference icons exactly - single-colour aged parchment-tan silhouettes with subtle paper grain and slightly darker worn edges, 1920s Lovecraftian investigator mood, bold readable shapes. Icons in reading order: 1 an old iron bed with a pillow; 2 a staircase going up with an arrow up; 3 a tall bookshelf with books; 4 an antique candlestick telephone; 5 a cooking pot with steam; 6 an open door with light; 7 a staircase going down into darkness with an arrow down; 8 a ritual candle flame over a pentagram; 9 a perfectly round black pit in the ground; 10 a tattered flag on a pole; 11 a long corridor in one-point perspective; 12 a single watching eye."
+ ],
+ "bootEye": [
+  "ref_skill.png",
+  "One single emblem centered on a perfectly flat solid near-black background #0B0805, nothing else, no text, no frame. The emblem: an ancient occult sigil of a single slit-pupil eye, half-open, with a golden amber iris glowing faintly, drawn in dark gold ink lines with engraved texture, surrounded by a thin circle of tiny runes and a few curling tentacle-like strokes at the edges. Lovecraftian, 1920s occult manuscript style, aged gold and umber, subtle glow around the iris, bold and readable at small size."
  ]
 }

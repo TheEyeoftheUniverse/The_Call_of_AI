@@ -12,10 +12,10 @@
 #boot-cover{position:fixed;inset:0;z-index:9999;background:#100e0c;display:flex;align-items:center;justify-content:center;transition:opacity .7s ease}
 #boot-cover.done{opacity:0;pointer-events:none}
 #boot-cover .boot-stage{position:relative;width:min(100vw,56.25vh);width:min(100vw,56.25dvh);aspect-ratio:9/16;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(ellipse at 50% 45%,#2a1c10 0%,#120c07 55%,#080604 100%)}
-#boot-cover .boot-eye{width:54px;height:54px;border-radius:50%;border:1px solid rgba(226,170,92,.55);box-shadow:0 0 18px rgba(214,140,60,.35),inset 0 0 14px rgba(214,140,60,.25);position:relative;animation:bootBreath 2.4s ease-in-out infinite}
-#boot-cover .boot-eye::after{content:"";position:absolute;left:50%;top:50%;width:8px;height:30px;margin:-15px 0 0 -4px;border-radius:50%;background:linear-gradient(#f1c46c,#8a3d12);box-shadow:0 0 10px rgba(241,196,108,.7)}
+#boot-cover .boot-eye{width:132px;height:132px;background:url("assets/boot-eye.webp") center/contain no-repeat;animation:bootBreath 2.6s ease-in-out infinite,bootGlow 2.6s ease-in-out infinite}
+@keyframes bootGlow{0%,100%{filter:brightness(.8) drop-shadow(0 0 6px rgba(214,140,60,.25))}50%{filter:brightness(1.12) drop-shadow(0 0 22px rgba(241,180,90,.6))}}
 #boot-cover .boot-text{font:14px/1.4 serif;letter-spacing:.35em;color:rgba(226,200,150,.7)}
-@keyframes bootBreath{0%,100%{transform:scale(.92);opacity:.6}50%{transform:scale(1.05);opacity:1}}
+@keyframes bootBreath{0%,100%{transform:scale(.95);opacity:.75}50%{transform:scale(1.03);opacity:1}}
 </style>
 </head>
 <body>
