@@ -72,8 +72,8 @@ python h5/launcher.py
 | `TCOAI_GATEWAY_CONCURRENCY` | `5` | 网关模式同时进行的模型调用上限（超出排队）；魔搭登录玩家不占名额 |
 | `TCOAI_GATEWAY_LIMITS` | `1` | `0` 关闭网关模式的全部额度限制（仅本地开发） |
 | `TCOAI_DAILY_GAMES_PER_PLAYER` | `1` | 每人每天局数（cookie 与 IP 各记一份，任一用完即拦） |
-| `TCOAI_DAILY_GAME_CAP` | `0`（不限） | **全站每日总局数**。cookie/IP 都可被刻意绕过，这才是真正的费用上限，公开部署务必设置 |
-| `TCOAI_ROUND_LIMIT` | `20` | 网关模式每局轮数上限；最后一轮由主持人收束成结尾并进入结局 |
+| `TCOAI_DAILY_GAME_CAP` | `10` | **全站每日免费试玩总局数**。cookie/IP 都可被刻意绕过，这才是真正的费用上限；显式设 `0` 为不限 |
+| `TCOAI_ROUND_LIMIT` | `10` | 网关模式每局轮数上限；最后一轮由主持人收束成结尾并进入结局 |
 | `TCOAI_QUOTA_FILE` | `data/gateway_quota.json` | 额度计数文件（按北京时间每日重置） |
 | `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` / `STUDIO_HOST` | — | 魔搭创空间 OAuth；未配置时登录入口返回 503 |
 | `WIRING_PORT` / `WIRING_ENGINE_PORT` | `8900` / `8901` | 前台端口 / 引擎内部端口 |

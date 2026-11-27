@@ -249,7 +249,7 @@ def _prepare_engine_body(body: bytes, session_key: str, is_action: bool) -> tupl
 # cookie / IP 都能被刻意绕过，所以必须同时设 TCOAI_DAILY_GAME_CAP。
 GATEWAY_LIMITS = (os.environ.get("TCOAI_GATEWAY_LIMITS") or "1").strip() not in ("0", "false", "no")
 DAILY_GAMES_PER_PLAYER = int(os.environ.get("TCOAI_DAILY_GAMES_PER_PLAYER") or 1)
-DAILY_GAME_CAP = int(os.environ.get("TCOAI_DAILY_GAME_CAP") or 0)  # 0 = 不设全站上限
+DAILY_GAME_CAP = int(os.environ.get("TCOAI_DAILY_GAME_CAP", "10").strip() or 0)  # 显式设 0 = 不设全站上限
 ROUND_LIMIT = int(os.environ.get("TCOAI_ROUND_LIMIT") or 10)
 # 本地开发才设为 1：允许自带接口指向 http / 内网地址
 BYOK_ALLOW_PRIVATE = (os.environ.get("TCOAI_BYOK_ALLOW_PRIVATE") or "0").strip() in ("1", "true", "yes")
