@@ -31,6 +31,7 @@ import logging
 import re
 from typing import Any
 
+from ..game_state.character_card import build_identity_block
 from ..game_state.location_context import (
     build_adjacent_locations_context,
     build_runtime_location_context,
@@ -81,6 +82,7 @@ DEFAULT_SYSTEM_PROMPT = """\
 - NPC 台词符合其说话风格，以短句为主；隔墙的 NPC 只能以声音交流，不可描写其外貌与动作。
 - 玩家角色不知道的名字不能出现在正文里：NPC 在历史中亲口自我介绍之前，只能用“门后的女声”“那个人”这类玩家能感知的称呼。
 - 第二人称“你”叙述，简体中文，正文不使用 Markdown 标题、列表或加粗。
+- 「调查员身份」里的职业、年代、背景（信念、重要之人、意义非凡之地、宝贵之物、特质、个人描述）用来让叙述贴合这个角色：职业习惯影响他留意什么、怎么做；背景只在与当前情境自然相关时点到一处，不要每轮都提，不要扩写成新设定，也不能据此改变检定结果或剧情事实。
 
 【五、程序记账的边界】
 - 玩家位置、信任值、物品、线索、剧情标记都由程序根据你的判定块记账，正文不能越过判定块。
@@ -361,7 +363,11 @@ class UnifiedAI:
         ws = game_state.get("world_state") or {}
         skills = player.get("skills") or {}
         skill_line = "，".join(f"{k}{v}" for k, v in skills.items())
-        return "\n".join([
+        identity = build_identity_block(game_state.get("character_card"), include_background=True)
+        prof_key, prof_name = player.get("profession"), player.get("profession_name")
+        if identity and prof_key and prof_name and prof_key != prof_name:
+            identity = identity.replace(f"「{prof_key}」", f"「{prof_name}」")   # 职业给中文名
+        return "\n".join(([identity, "# 当前状态"] if identity else []) + [
             f"{player.get('name', '调查员')}：SAN {player.get('san')}/{player.get('san_max')}，HP {player.get('hp')}/{player.get('hp_max')}，幸运 {player.get('luck')}",
             f"属性：{self._compact_json(player.get('attributes') or {})}",
             f"技能：{skill_line}",
