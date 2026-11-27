@@ -205,30 +205,35 @@
 
   // ── 文字演出 ────────────────────────────────────────────────
   const GLITCH_CHARS = '█▓▒░╫╬╪╩╦╠╣╚╗╔║═─│┤┐└┘┌├';
-  // bursts：连闪几轮；每轮 6 次乱码替换（原项目参数），轮与轮之间停一下
+  // bursts：连闪几轮；每轮 6 次乱码替换（原项目参数），轮与轮之间停一下。
+  // 返回 Promise：全部 burst 结束时 resolve，流式正文要等它再继续。
   function glitchSpan(span, bursts) {
+    if (!span) return Promise.resolve();
     const original = span.dataset.text || span.textContent;
     span.dataset.text = original;
     let left = Math.max(1, bursts || 1);
-    const burst = () => {
-      span.classList.add('glitching');
-      let n = 0;
-      const step = () => {
-        if (n >= (reduced() ? 3 : 6)) {
-          span.textContent = original;
-          span.classList.remove('glitching');
-          left -= 1;
-          if (left > 0) setTimeout(burst, reduced() ? 900 : 550);
-          return;
-        }
-        n += 1;
-        span.textContent = Array.from(original).map((ch) =>
-          (Math.random() < (reduced() ? 0.15 : 0.3) ? GLITCH_CHARS[Math.floor(Math.random() * GLITCH_CHARS.length)] : ch)).join('');
-        setTimeout(step, 100 + Math.random() * 100);
+    return new Promise((resolve) => {
+      const burst = () => {
+        span.classList.add('glitching');
+        let n = 0;
+        const step = () => {
+          if (n >= (reduced() ? 3 : 6)) {
+            span.textContent = original;
+            span.classList.remove('glitching');
+            left -= 1;
+            if (left > 0) setTimeout(burst, reduced() ? 900 : 550);
+            else resolve();
+            return;
+          }
+          n += 1;
+          span.textContent = Array.from(original).map((ch) =>
+            (Math.random() < (reduced() ? 0.15 : 0.3) ? GLITCH_CHARS[Math.floor(Math.random() * GLITCH_CHARS.length)] : ch)).join('');
+          setTimeout(step, 100 + Math.random() * 100);
+        };
+        step();
       };
-      step();
-    };
-    burst();
+      burst();
+    });
   }
 
   function echoSpan(span, phases) {
@@ -287,12 +292,12 @@
     });
   }
 
-  // ── 对外：一回合结果落地后的总入口 ───────────────────────────
-  // appendLine(role, text, cls) 由 wiring 提供，用来追加段落
+  // ── 对外：一回合结果的演出编排（事件驱动，不再用固定定时器） ──
+  // appendParagraph(text, kind) 由 wiring 提供；现在它返回流式打字完成后的 Promise，
+  // 所以段落 / 系统回响都等这段逐字打完再播下一段。
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  // 本回合演出预计结束的时刻：结局弹窗要等它
-  let perfEnd = 0;
-  const holdUntil = (t) => { perfEnd = Math.max(perfEnd, t); };
+  const FLASH_MS = 4500;   // 糊脸大图持续时间
+
   async function playEffects(effects, appendParagraph) {
     let prev = null;
     for (const eff of (Array.isArray(effects) ? effects : [])) {
@@ -301,62 +306,73 @@
       const wait = Number.isFinite(eff.delay_ms) && eff.delay_ms >= 0 ? eff.delay_ms
         : (prev === 'paragraph' && eff.type === 'paragraph' ? 500 : 800);
       await sleep(wait);
-      if (eff.type === 'paragraph') appendParagraph(eff.content, 'host');
-      else if (eff.type === 'system_echo') { appendParagraph(eff.content, 'system-echo'); shake(0.35, 260); buzz([25]); }
+      if (eff.type === 'paragraph') await appendParagraph(eff.content, 'host');
+      else if (eff.type === 'system_echo') { await appendParagraph(eff.content, 'system-echo'); shake(0.35, 260); buzz([25]); }
       else if (eff.type === 'inject_input') await injectInput(eff.content);
       prev = eff.type;
     }
   }
 
-  const GLITCH_DELAY = 3500;   // 红字晚一拍「醒来」：先当普通文字读 3.5 秒
-  let firstGlitchAt = 0;      // 本回合第一处红字开始闪烁的时刻（与糊脸大图对齐）
-  let firstGlitchText = '';
-  function animateSpans(spans, effects) {
-    const g = spans.findIndex((sp) => sp.dataset.kind === 'GLITCH');
-    if (g >= 0) holdUntil(Date.now() + GLITCH_DELAY + 6500);
-    if (g >= 0 && !firstGlitchAt) { firstGlitchAt = Date.now() + GLITCH_DELAY + g * 120; firstGlitchText = spans[g].textContent; }
-    const echoes = {};
-    (Array.isArray(effects) ? effects : []).forEach((e) => { if (e && e.type === 'echo_text') echoes[e.inline_id] = e.phases; });
-    spans.forEach((span, i) => {
-      // 红字晚一拍才「醒过来」：先当普通文字读，2 秒后变红闪烁（与惊动管家的糊脸大图同一时刻）
-      if (span.dataset.kind === 'GLITCH') setTimeout(() => { span.classList.add('is-awake'); glitchSpan(span, 4); }, GLITCH_DELAY + i * 120);
-      else echoSpan(span, echoes[span.dataset.id]);
-    });
-    if (spans.some((s) => s.dataset.kind === 'GLITCH')) setTimeout(() => { shake(0.3, 300); buzz([20, 30, 20]); }, GLITCH_DELAY);
-  }
+  // ── 回合演出：prepareTurn → 正文流式（红字处 await glitchBeat）→ finishTurn ──
+  // 危险实体首次被惊动时记下的「待糊脸」目标；由 glitchBeat 或 finishTurn 消费
+  let pendingThreat = null;
 
-  // 比较回合前后状态，决定演出
-  function onTurn(prev, next) {
+  // 第一拍：叙述开始流式之前调用。只把背景切到静止的客厅（弱化恐怖用温和版），
+  // 不再定时糊脸——糊脸时机由正文里红字实际打到的时刻决定。
+  function prepareTurn(prev, next) {
     if (!prev || !next) return;
     const newlyActive = next.active.filter((n) => prev.active.indexOf(n) < 0);
     const newlyWarned = next.warned.filter((f) => prev.warned.indexOf(f) < 0);
-    if (newlyActive.length || newlyWarned.length) {
-      // 初遇 / 惊动危险实体：分两拍。
-      // 第一拍：背景正常切到客厅（静止的管家）；第二拍：正文播到红字那段时，
-      // 激活态大图整屏糊脸 + 震动 + 血色暗角。弱化恐怖：不糊脸，只把背景淡入温和的激活态。
-      const room = Object.keys(FLASH_ART).find((r) => r === next.loc || r === prev.loc) || 'living_room';
-      sceneOverride = { loc: next.loc, key: soften(room) };
-      showScene(soften(room));
-      const wait = firstGlitchAt ? Math.max(400, firstGlitchAt - Date.now()) : 1800;
-      const firstGlitchTextFor = firstGlitchText;
-      holdUntil(Date.now() + wait + 4800);
-      setTimeout(() => {
-        if (reduced()) {
-          sceneOverride = { loc: next.loc, key: SOFT_VARIANT[FLASH_ART[room]] || soften(room) };
-          showScene(sceneOverride.key);
-          shake(0.6, 500);
-          buzz([60]);
-        } else {
-          flashArt(FLASH_ART[room], 4500, firstGlitchTextFor);
-          shake(1.6, 1300);
-          pulse('blood', 3200);
-          buzz([90, 60, 220, 80, 420]);
-          setTimeout(blink, 500);
-          // 闪现之后背景停在异常态
-          setTimeout(() => { sceneOverride = { loc: next.loc, key: ACTIVE_VARIANT[room] || room }; showScene(sceneOverride.key); }, 3000);
-        }
-      }, wait);
-    } else {
+    if (!newlyActive.length && !newlyWarned.length) return;
+    const room = Object.keys(FLASH_ART).find((r) => r === next.loc || r === prev.loc) || 'living_room';
+    pendingThreat = { room, loc: next.loc };
+    sceneOverride = { loc: next.loc, key: soften(room) };
+    showScene(soften(room));
+  }
+
+  // 正文流式打到红字：就在这一刻糊脸 + 乱码，等乱码和大图都播完再 resolve，
+  // 让后续文字接着打。没有待糊脸目标时只让这段红字「醒来」轻闪。
+  async function glitchBeat(span, text) {
+    const threat = pendingThreat;
+    if (threat && !reduced()) {
+      pendingThreat = null;
+      flashArt(FLASH_ART[threat.room], FLASH_MS, text);
+      shake(1.6, 1300);
+      pulse('blood', 3200);
+      buzz([90, 60, 220, 80, 420]);
+      setTimeout(blink, 500);
+      if (span) span.classList.add('is-awake');
+      await Promise.all([sleep(FLASH_MS), glitchSpan(span, 4)]);
+      // 糊脸之后背景停在异常态
+      sceneOverride = { loc: threat.loc, key: ACTIVE_VARIANT[threat.room] || threat.room };
+      showScene(sceneOverride.key);
+      return;
+    }
+    if (threat) {
+      // 弱化恐怖：不糊脸，只把背景淡入温和的激活态
+      pendingThreat = null;
+      sceneOverride = { loc: threat.loc, key: SOFT_VARIANT[FLASH_ART[threat.room]] || soften(threat.room) };
+      showScene(sceneOverride.key);
+      shake(0.6, 500);
+      buzz([60]);
+      if (span) span.classList.add('is-awake');
+      await glitchSpan(span, 2);
+      return;
+    }
+    if (span) {
+      span.classList.add('is-awake');
+      shake(0.3, 300);
+      await glitchSpan(span, 3);
+    }
+  }
+
+  // 叙述 / effects 全部播完后的收尾：理智·生命变化、地图染红、敲门换图；
+  // 若整段叙述没有红字承接糊脸，在这里补一次（不带红字文本）。
+  async function finishTurn(prev, next) {
+    if (!prev || !next) return;
+    const newlyActive = next.active.filter((n) => prev.active.indexOf(n) < 0);
+    const newlyWarned = next.warned.filter((f) => prev.warned.indexOf(f) < 0);
+    if (!newlyActive.length && !newlyWarned.length) {
       const sanLoss = prev.san !== null && next.san !== null ? prev.san - next.san : 0;
       const hpLoss = prev.hp !== null && next.hp !== null ? prev.hp - next.hp : 0;
       if (sanLoss > 0) {
@@ -371,8 +387,25 @@
         buzz([160]);
       }
     }
-    firstGlitchAt = 0;
-    firstGlitchText = '';
+    if (pendingThreat) {
+      const threat = pendingThreat;
+      pendingThreat = null;
+      if (reduced()) {
+        sceneOverride = { loc: threat.loc, key: SOFT_VARIANT[FLASH_ART[threat.room]] || soften(threat.room) };
+        showScene(sceneOverride.key);
+        shake(0.6, 500);
+        buzz([60]);
+      } else {
+        flashArt(FLASH_ART[threat.room], FLASH_MS, '');
+        shake(1.6, 1300);
+        pulse('blood', 3200);
+        buzz([90, 60, 220, 80, 420]);
+        setTimeout(blink, 500);
+        await sleep(FLASH_MS);
+        sceneOverride = { loc: threat.loc, key: ACTIVE_VARIANT[threat.room] || threat.room };
+        showScene(sceneOverride.key);
+      }
+    }
     tremble(next.active.length > 0);
     if (next.knocked && !prev.knocked && !next.doorOpen) {
       sceneOverride = { loc: next.loc, key: 'guest_bedroom_closed' };
@@ -389,9 +422,11 @@
 
   window.Horror = {
     snapshot,
-    onTurn,
+    prepareTurn,
+    glitchBeat,
+    finishTurn,
     renderMarked,
-    animateSpans,
+    echoSpan,
     playEffects,
     updateScene(gs, mapData) {
       try {
@@ -403,8 +438,9 @@
       } catch (e) { /* 忽略 */ }
     },
     hideScene,
-    // 等本回合演出播完（结局弹窗用）
-    settle() { return sleep(Math.max(0, perfEnd - Date.now()) + 300); },
+    // 等本回合演出播完（结局弹窗用）；正文与 effects 已由 wiring 逐段 await，
+    // 这里再留一小段余量给余震 / 淡出。
+    settle() { return sleep(300); },
     // 进入子节点（门缝 / 以刀自尽）：背景换成对应插画
     enterMicro(key) {
       const art = MICRO_ART[key];
@@ -416,9 +452,19 @@
     },
     // 手动调试用
     test(kind) {
-      if (kind === 'threat') onTurn({ san: 50, hp: 10, active: [], warned: [], loc: 'living_room' }, { san: 50, hp: 10, active: ['管家'], warned: [], loc: 'living_room' });
-      else if (kind === 'san') onTurn({ san: 50, hp: 10, active: [], warned: [], loc: '' }, { san: 44, hp: 10, active: [], warned: [], loc: '' });
-      else if (kind === 'hp') onTurn({ san: 50, hp: 10, active: [], warned: [], loc: '' }, { san: 50, hp: 7, active: [], warned: [], loc: '' });
+      const base = { san: 50, hp: 10, active: [], warned: [], loc: 'living_room' };
+      if (kind === 'threat') {
+        const next = { san: 50, hp: 10, active: ['管家'], warned: [], loc: 'living_room' };
+        prepareTurn(base, next);
+        const span = document.createElement('span');
+        span.className = 'fx-glitch-text';
+        span.textContent = '脊椎中段的某个位置，朝一个不该存在的方向弯折了一寸。';
+        glitchBeat(span, span.textContent).then(() => finishTurn(base, next));
+      } else if (kind === 'san') {
+        finishTurn(base, { san: 44, hp: 10, active: [], warned: [], loc: '' });
+      } else if (kind === 'hp') {
+        finishTurn(base, { san: 50, hp: 7, active: [], warned: [], loc: '' });
+      }
     }
   };
 })();

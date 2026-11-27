@@ -25,7 +25,8 @@
     gameState: null,    // state.game_state
     mapData: null,      // state.map_data
     busy: false,        // 等待态
-    gameOver: false     // 本局已结束：锁输入
+    gameOver: false,    // 本局已结束：锁输入
+    streamSkip: false   // 玩家点了正文区：当前这段普通文字立即显示完
   };
 
   // ── DOM 小工具 ────────────────────────────────────────────────
@@ -317,7 +318,8 @@
     setView('game');
     applyState(payload);
     if (window.Horror && Array.isArray(payload.theatrical_effects) && payload.theatrical_effects.length) {
-      window.Horror.playEffects(payload.theatrical_effects, (text, kind) => appendLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text));
+      window.Horror.playEffects(payload.theatrical_effects, (text, kind) =>
+        streamLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text, { effects: payload.theatrical_effects }));
     }
     // 契约：进入游戏页以 GET /state 为准（/start、/resume 的返回只作首屏预填）
     refreshState({ messages: true });
@@ -385,6 +387,103 @@
       if (content === undefined || content === null || content === '') return;
       appendLine(msg.role || 'assistant', content);
     });
+  }
+
+  // ── 流式正文（打字机）：逐字显示，红字段等演出播完再继续 ──────
+  const STREAM_MARKER = /%%(GLITCH|ECHO):(\d+)%%([\s\S]*?)%%\/\1%%/g;
+  const STREAM_CHAR_MS = 28;   // 每个字约 28ms
+  const STREAM_EXTRA = { '。': 220, '！': 220, '？': 220, '…': 220, '，': 80, '、': 80, '；': 80, '：': 80, '\n': 300 };
+
+  function streamScroll() {
+    const prose = proseNode();
+    if (prose) prose.scrollTop = prose.scrollHeight;
+  }
+
+  // 把一段文本切成 普通文字 / 红字 / 回响 三类 token
+  function streamTokens(str) {
+    const text = String(str === undefined || str === null ? '' : str);
+    const tokens = [];
+    let last = 0, m;
+    STREAM_MARKER.lastIndex = 0;
+    while ((m = STREAM_MARKER.exec(text))) {
+      if (m.index > last) tokens.push({ type: 'text', text: text.slice(last, m.index) });
+      tokens.push({ type: m[1] === 'GLITCH' ? 'glitch' : 'echo', text: m[3], id: m[2] });
+      last = STREAM_MARKER.lastIndex;
+    }
+    if (last < text.length) tokens.push({ type: 'text', text: text.slice(last) });
+    return tokens;
+  }
+
+  // 逐字写入一个文本节点；玩家点了正文区（S.streamSkip）时把当前这段剩余文字一次性补上
+  function typeText(node, text) {
+    const chars = Array.from(String(text === undefined || text === null ? '' : text));
+    if (!chars.length) return Promise.resolve();
+    const host = node.appendChild(document.createTextNode(''));
+    return new Promise((resolve) => {
+      let i = 0;
+      const step = () => {
+        if (i >= chars.length) { streamScroll(); resolve(); return; }
+        if (S.streamSkip) {
+          host.appendData(chars.slice(i).join(''));
+          i = chars.length;
+          streamScroll();
+          resolve();
+          return;
+        }
+        const ch = chars[i++];
+        host.appendData(ch);
+        streamScroll();
+        window.setTimeout(step, STREAM_CHAR_MS + (STREAM_EXTRA[ch] || 0));
+      };
+      step();
+    });
+  }
+
+  // 一段主持人叙述：普通文字逐字；GLITCH 段一次性插入并 await Horror.glitchBeat；
+  // ECHO 段一次性插入后照旧渐进、不阻塞后续文字。玩家发言不走这里。
+  async function streamLine(role, content, options) {
+    const prose = proseNode();
+    if (!prose) return;
+    const p = document.createElement('p');
+    p.className = role === 'user' ? 'player' : role === 'system-echo' ? 'system-echo' : 'host';
+    prose.append(p);
+    const text = String(content === undefined || content === null ? '' : content);
+    prose.scrollTop = prose.scrollHeight;
+
+    const echoes = {};
+    const effects = options && Array.isArray(options.effects) ? options.effects : [];
+    effects.forEach((eff) => {
+      if (eff && eff.type === 'echo_text') echoes[eff.inline_id] = eff.phases;
+    });
+
+    for (const token of streamTokens(text)) {
+      if (token.type === 'text') {
+        S.streamSkip = false;      // 每段普通文字重新接受点击加速
+        await typeText(p, token.text);
+      } else if (token.type === 'echo') {
+        const span = document.createElement('span');
+        span.className = 'fx-echo-text';
+        span.textContent = token.text;
+        span.dataset.kind = 'ECHO';
+        span.dataset.id = token.id;
+        p.append(span);
+        streamScroll();
+        if (window.Horror && window.Horror.echoSpan) window.Horror.echoSpan(span, echoes[token.id]);
+      } else {
+        // 红字段：整段一次性插入，然后等糊脸 / 乱码演出播完再继续打字
+        S.streamSkip = false;
+        const span = document.createElement('span');
+        span.className = 'fx-glitch-text';
+        span.textContent = token.text;
+        span.dataset.kind = 'GLITCH';
+        span.dataset.id = token.id;
+        p.append(span);
+        streamScroll();
+        if (window.Horror && window.Horror.glitchBeat) await window.Horror.glitchBeat(span, token.text);
+        S.streamSkip = false;      // 点击不能跳过红字演出，但后续文字仍照常逐字
+      }
+    }
+    streamScroll();
   }
 
   // ── 发送行动 → 202 + 轮询 /progress → /action/result ─────────
@@ -468,23 +567,31 @@
     if (data.error) {
       appendLine('assistant', '处理出错: ' + String(data.error));
     } else {
-      var effectsDone = Promise.resolve();
+      const before = S.before;
       // 先让玩家自己掷骰（骰点早已定好，这里只是展示），再放出叙述
       if (window.Dice && Array.isArray(data.dice_rolls) && data.dice_rolls.length) {
         try { await window.Dice.show(data.dice_rolls); } catch (e) { /* 展示失败不挡叙述 */ }
       }
+      // 先把新状态落进 S（不渲染），才能算出 after 快照；演出第一拍在流式之前
+      if (isPlainObject(data.map_data)) S.mapData = data.map_data;
+      if (isPlainObject(data.game_state)) S.gameState = data.game_state;
+      const after = window.Horror ? window.Horror.snapshot(S.gameState, S.mapData) : null;
+      if (window.Horror && before && after) window.Horror.prepareTurn(before, after);
+
       const narrative = data.narrative;
       const effects = Array.isArray(data.theatrical_effects) ? data.theatrical_effects : [];
+      // 叙述逐字流出；打到红字时 await glitchBeat，糊脸/乱码播完才继续后续文字
       if (narrative !== undefined && narrative !== null && narrative !== '') {
-        const spans = appendLine('assistant', String(narrative));
-        if (window.Horror) {
-          window.Horror.animateSpans(spans, effects);
-          effectsDone = window.Horror.playEffects(effects, (text, kind) => {
-            const more = appendLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text);
-            window.Horror.animateSpans(more, effects);
-          });
-        }
+        await streamLine('assistant', String(narrative), { effects });
       }
+      // 叙述播完，再按顺序播 effects（段落同样流式，幽灵打字在最后）
+      let effectsDone = Promise.resolve();
+      if (window.Horror) {
+        effectsDone = window.Horror.playEffects(effects, (text, kind) =>
+          streamLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text, { effects }));
+      }
+      await effectsDone;
+
       if (isPlainObject(data.map_data)) {
         S.mapData = data.map_data;
         try { renderMap(data.map_data); } catch (err) { /* 忽略 */ }
@@ -494,9 +601,10 @@
         try { renderProfile(data.game_state); } catch (err) { /* 忽略 */ }
       }
       if (window.Horror) {
-        if (S.lastMove && S.before && S.lastMicro) window.Horror.enterMicro(S.lastMove);
+        if (S.lastMove && before && S.lastMicro) window.Horror.enterMicro(S.lastMove);
         window.Horror.updateScene(S.gameState, S.mapData);
-        window.Horror.onTurn(S.before, window.Horror.snapshot(S.gameState, S.mapData));
+        // 收尾拍：理智/生命、地图染红、敲门；红字没出现时在这里补糊脸
+        if (before) await window.Horror.finishTurn(before, window.Horror.snapshot(S.gameState, S.mapData));
       }
       if (data.game_over) setGameOver(true);
       if (isPlainObject(data.ending_display) && data.ending_display.display_name) {
@@ -1020,6 +1128,12 @@
         if (S.busy) return;
         sendAction({ input: input.value });
       }, true);
+    }
+    // 点正文区：当前这段普通文字立即显示完（红字演出不跳过，由 streamLine 自行处理）
+    const prose = proseNode();
+    if (prose && !prose.dataset.streamWired) {
+      prose.dataset.streamWired = '1';
+      prose.addEventListener('click', () => { S.streamSkip = true; });
     }
     setBusy(false);
   }
