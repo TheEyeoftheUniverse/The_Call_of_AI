@@ -880,7 +880,7 @@
         const btn = canvasButton(pageMain, item, { pack: 'settings', label: '弱化恐怖说明', zIndex: ZOFF + (item.zIndex || 0) });
         const slip = make('div', 'pv-help-slip');
         slip.style.zIndex = ZOFF + 20;
-        slip.innerHTML = '<b>弱化恐怖</b><br>恐怖演出照常发生，但会减弱：震动与闪烁更轻、颜色更淡，客厅的管家换成温和的画面。剧情、检定与结局不受影响。';
+        slip.innerHTML = '<b>弱化恐怖</b><br>恐怖演出照常发生，但会减弱：震动与闪烁更轻、颜色更淡，某些演出会换成温和的画面。剧情、检定与结局不受影响。';
         pageMain.append(slip);
         btn.addEventListener('click', (e) => { e.stopPropagation(); slip.classList.toggle('is-open'); });
         pageMain.addEventListener('click', (e) => { if (e.target !== btn) slip.classList.remove('is-open'); });

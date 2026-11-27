@@ -43,6 +43,8 @@
     fading: null,      // stop() 后淡出期间继续绘制的片名
     pendingStop: null, // stopWaiting() 后等当前一遍播完
     hideTimer: 0,
+    queueWaiting: false, // 眨眼还没播完时来了「开始发光」：等眨眼自然播完再接上
+    sfx: null,
     fadeTimer: 0,
     raf: 0,
     blinkTimer: 0,
@@ -235,6 +237,21 @@
     }
   }
 
+  // 发光音效：取自原动效视频的音轨，受设置里「音效」开关控制
+  function sfxAllowed() {
+    try { return JSON.parse(localStorage.getItem('ui-settings') || '{}').sound !== false; } catch (e) { return true; }
+  }
+  function playSfx() {
+    if (!sfxAllowed()) return;
+    if (!S.sfx) { S.sfx = new Audio('assets/glow-sfx.m4a'); S.sfx.preload = 'auto'; }
+    try { S.sfx.currentTime = 0; S.sfx.volume = 0.8; const p = S.sfx.play(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* 忽略 */ }
+  }
+  function fadeSfx() {
+    const a = S.sfx;
+    if (!a || a.paused) return;
+    const t = setInterval(() => { a.volume = Math.max(0, a.volume - 0.08); if (a.volume <= 0) { clearInterval(t); a.pause(); } }, 40);
+  }
+
   // 视频完全淡入后把底下的静态外框藏起来（视频首帧就是静帧，叠着画是多余的一层）；
   // 收尾前先把静帧放回来，再淡出视频，两者末帧/首帧一致，切换无缝
   function staticFrame(show) {
@@ -251,7 +268,13 @@
     S.fading = null;
     S.mode = name;
     layoutCanvas();
-    video.loop = (name === 'waiting'); // 等待片 8 秒必须循环：真回合等待以分钟计，播一遍就冻住等于没有动画（2026-11-27 线上验收实测）
+    video.loop = (name === 'waiting');
+    if (name === 'waiting' && !video.__sfxHooked) {
+      video.__sfxHooked = true;
+      let last = 0;
+      video.addEventListener('timeupdate', () => { if (S.mode === 'waiting' && video.currentTime < last) playSfx(); last = video.currentTime; });
+    }
+    if (name === 'waiting') playSfx(); // 等待片 8 秒必须循环：真回合等待以分钟计，播一遍就冻住等于没有动画（2026-11-27 线上验收实测）
     try { video.currentTime = 0; } catch (err) { /* 元数据未到，忽略 */ }
     const promise = video.play();
     if (promise && typeof promise.catch === 'function') promise.catch(() => {});
@@ -269,6 +292,7 @@
     S.mode = 'idle';
     if (!S.canvas || (name !== 'waiting' && name !== 'blink')) { staticFrame(true); stopLoop(); return; }
     S.fading = name;
+    if (name === 'waiting') fadeSfx();
     if (S.hideTimer) { window.clearTimeout(S.hideTimer); S.hideTimer = 0; }
     staticFrame(true);
     S.canvas.style.opacity = '0';
@@ -298,18 +322,26 @@
       }
       const video = ensureVideo('blink');
       if (!video) { scheduleBlink(); return; }
+      const token = {};
+      S.blinkToken = token;
       const once = () => {
         video.removeEventListener('ended', once);
-        if (S.mode === 'blink') stop();
+        if (S.blinkToken !== token) { scheduleBlink(); return; }
+        S.blinkToken = null;
+        if (S.mode === 'blink') {
+          if (S.queueWaiting) { S.queueWaiting = false; play('waiting'); } else stop();
+        }
         scheduleBlink();
       };
       video.loop = false;
       video.addEventListener('ended', once);
       play('blink');
       // 兜底：视频 ended 不触发（后台标签页）时按素材时长收尾
-      const ms = (video.duration && isFinite(video.duration) ? video.duration * 1000 : 1200) + 400;
+      const ms = (video.duration && isFinite(video.duration) ? video.duration * 1000 : 2300) + 400;
       window.setTimeout(() => {
-        if (S.mode === 'blink') { stop(); }
+        if (S.blinkToken !== token) return;
+        S.blinkToken = null;
+        if (S.mode === 'blink') { if (S.queueWaiting) { S.queueWaiting = false; play('waiting'); } else stop(); }
       }, ms);
     }, delay);
   }
@@ -350,6 +382,7 @@
       try {
         if (!S.booted) boot();
         if (S.failed) return;
+        if (S.mode === 'blink') { S.queueWaiting = true; return; }   // 眨眼播完再发光
         if (S.pendingStop && S.mode === 'waiting' && S.videos.waiting) {
           // 上一遍还没播完又开始等待：接着循环，不从头重播
           S.pendingStop = null;
@@ -362,6 +395,7 @@
     // 出结果时不硬切：关掉循环，让当前这一遍自然播完（末帧与静态外框一致）再淡出
     stopWaiting() {
       try {
+        S.queueWaiting = false;
         if (S.mode !== 'waiting') return;
         const video = S.videos.waiting;
         if (!video || video.paused || !isFinite(video.duration) || !video.duration) { stop(); return; }
@@ -386,12 +420,20 @@
         if (S.failed || S.mode !== 'idle' || S.broken.blink) return;
         const video = ensureVideo('blink');
         if (!video) return;
-        const once = () => { video.removeEventListener('ended', once); if (S.mode === 'blink') stop(); };
+        const token = {};
+        S.blinkToken = token;
+        const once = () => {
+          video.removeEventListener('ended', once);
+          if (S.mode !== 'blink' || S.blinkToken !== token) return;   // 旧的兜底计时器不许打断新的眨眼
+          S.blinkToken = null;
+          if (S.queueWaiting) { S.queueWaiting = false; play('waiting'); }
+          else stop();
+        };
         video.loop = false;
         video.addEventListener('ended', once);
         play('blink');
-        const ms = (video.duration && isFinite(video.duration) ? video.duration * 1000 : 1200) + 400;
-        window.setTimeout(() => { if (S.mode === 'blink') stop(); }, ms);
+        const ms = (video.duration && isFinite(video.duration) ? video.duration * 1000 : 2300) + 400;
+        window.setTimeout(once, ms);
       } catch (err) { /* 静默降级 */ }
     },
     // 诊断用（不参与渲染逻辑）

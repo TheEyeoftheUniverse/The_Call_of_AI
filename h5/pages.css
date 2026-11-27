@@ -612,7 +612,7 @@
   background: radial-gradient(circle at 35% 35%, #c9584a, #5a1410); box-shadow: 0 .3cqw .5cqw rgba(0,0,0,.6); }
 .pv-help-slip b { font-size: 2.6cqw; letter-spacing: .2em; }
 /* 头像：在底框镂空之下，压暗、做旧 */
-.pv-portrait { background-size: cover; background-position: center 30%; filter: sepia(.35) contrast(1.05) brightness(.92); }
+.pv-portrait { background-size: cover; background-position: center 30%; filter: sepia(.2); }
 /* 头部文字：垂直居中、不溢出；简介居中 */
 #view-profile .pv-text { overflow: hidden; }
 #view-profile .pv-group .pv-text--wrap { justify-content: center !important; text-align: center !important; align-items: center; line-height: 1.5; }

@@ -145,6 +145,23 @@
   }
 
   // ── 等待态：FrameAnim + 输入禁用 ─────────────────────────────
+  async function watchModelCall() {
+    const token = {};
+    S.watchToken = token;
+    while (S.busy && S.watchToken === token) {
+      await sleep(250);
+      const r = await api('/progress');
+      const pr = r.ok && isPlainObject(r.data) ? r.data.progress : null;
+      const steps = pr && Array.isArray(pr.steps) ? pr.steps : [];
+      const llm = pr && (pr.current_step_key === 'story' || steps.some((st) => st && st.key === 'story' && st.status === 'running'));
+      if (llm && S.busy && S.watchToken === token) {
+        S.sawLLM = true;
+        try { window.FrameAnim.startWaiting(); } catch (e) { /* 忽略 */ }
+        return;
+      }
+    }
+  }
+
   // quiet=true：纯地图移动（不调用模型），只眨一下眼，不播发光的等待动画
   function setBusy(busy, quiet) {
     S.busy = !!busy;
@@ -163,12 +180,17 @@
     if (anim) {
       try {
         if (busy && quiet) {
+          // 纯地图移动：只眨眼；若服务端这次其实调用了模型（再次惊动管家、被追逐等），
+          // 由 watchModelCall 发现后排上发光（眨眼会先自然播完）
           if (anim.blinkNow) anim.blinkNow();
-          clearTimeout(S.quietTimer);
-          S.quietTimer = setTimeout(() => { if (S.busy) { try { anim.startWaiting(); } catch (e) {} } }, 900);
+          watchModelCall();
         }
-        else if (busy) anim.startWaiting();
-        else { clearTimeout(S.quietTimer); anim.stopWaiting(); }
+        else if (busy) { S.sawLLM = false; watchModelCall(); }   // 文字行动：发现模型调用才发光
+        else {
+          S.watchToken = null;
+          anim.stopWaiting();
+          if (S.textTurn && !S.sawLLM && anim.blinkNow) anim.blinkNow();   // 这次没调模型（如子节点关键词）：眨一下
+        }
       } catch (err) { /* 动画失败不影响功能 */ }
     }
     const screen = document.getElementById('screen');
@@ -395,7 +417,8 @@
       return;
     }
 
-    setBusy(true, !!body.move_to && !body.input);
+    S.textTurn = !(body.move_to && !body.input);
+    setBusy(true, !S.textTurn);
     S.before = window.Horror ? window.Horror.snapshot(S.gameState, S.mapData) : null;
     try {
       const res = await api('/action', { method: 'POST', body: withCustomApi(body) });
@@ -408,6 +431,7 @@
       if (!result) return;
       await handleResult(result);
     } catch (err) {
+      try { console.error('[action]', err); } catch (e) { /* 忽略 */ }
       appendLine('assistant', '网络错误，请稍后重试。');
     } finally {
       setBusy(false);
@@ -444,13 +468,18 @@
     if (data.error) {
       appendLine('assistant', '处理出错: ' + String(data.error));
     } else {
+      var effectsDone = Promise.resolve();
+      // 先让玩家自己掷骰（骰点早已定好，这里只是展示），再放出叙述
+      if (window.Dice && Array.isArray(data.dice_rolls) && data.dice_rolls.length) {
+        try { await window.Dice.show(data.dice_rolls); } catch (e) { /* 展示失败不挡叙述 */ }
+      }
       const narrative = data.narrative;
       const effects = Array.isArray(data.theatrical_effects) ? data.theatrical_effects : [];
       if (narrative !== undefined && narrative !== null && narrative !== '') {
         const spans = appendLine('assistant', String(narrative));
         if (window.Horror) {
           window.Horror.animateSpans(spans, effects);
-          window.Horror.playEffects(effects, (text, kind) => {
+          effectsDone = window.Horror.playEffects(effects, (text, kind) => {
             const more = appendLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text);
             window.Horror.animateSpans(more, effects);
           });
@@ -470,7 +499,14 @@
         window.Horror.onTurn(S.before, window.Horror.snapshot(S.gameState, S.mapData));
       }
       if (data.game_over) setGameOver(true);
-      if (isPlainObject(data.ending_display) && data.ending_display.display_name) showEnding(data.ending_display);
+      if (isPlainObject(data.ending_display) && data.ending_display.display_name) {
+        const display = data.ending_display;
+        const show = () => {
+          const screen = document.getElementById('screen');
+          if (screen && screen.dataset.view === 'game' && S.gameOver !== false) showEnding(display);
+        };
+        Promise.all([effectsDone, window.Horror ? window.Horror.settle() : Promise.resolve()]).then(() => setTimeout(show, 1200));
+      }
     }
     // 契约：结果落地后再 GET /state 刷新地图与个人信息（正文不重排）
     await refreshState({ messages: false });

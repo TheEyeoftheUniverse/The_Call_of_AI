@@ -166,3 +166,43 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
   text-shadow:0 0 .3cqw #000,0 0 .3cqw #000,0 0 .3cqw #000,.25cqw 0 rgba(220,20,20,.95),-.25cqw 0 rgba(60,160,200,.6),0 0 2cqw rgba(0,0,0,.9)}
 @keyframes fx-flash-text{0%{opacity:0}6%{opacity:1}12%{opacity:.3}18%{opacity:1}75%{opacity:1}100%{opacity:0}}
 .fx-flash-text.is-on{animation:fx-flash-text var(--fx-dur,3000ms) ease-out both}
+/* 乱码闪烁（沿用原项目）：等宽方块字符 + 红蓝错位快速闪 */
+.glitching{font-family:"Courier New",Consolas,monospace !important;animation:glitchFlicker .12s infinite alternate}
+@keyframes glitchFlicker{0%{opacity:1}50%{opacity:.85}100%{opacity:1;text-shadow:0 0 .25cqw #000,.35cqw 0 #e05c6c,-.35cqw 0 #6c7ee1}}
+
+/* 场景插画调亮一些 */
+.scene-layer.is-on{opacity:.72}
+.scene-layer{filter:sepia(.2) contrast(1.05) brightness(1.02)}
+.scene-shade{background:
+  radial-gradient(ellipse 80% 65% at 50% 35%,transparent 0%,rgba(14,9,5,.18) 55%,rgba(14,9,5,.72) 100%),
+  linear-gradient(to bottom,rgba(14,9,5,.05) 0%,rgba(14,9,5,.32) 35%,rgba(14,9,5,.55) 100%)}
+#screen[data-reduce-horror="1"] .scene-layer.is-on{opacity:.6}
+
+/* ── 骰点展示（dice.js）：暗幕 + 骨骰图标，玩家点骰子才揭晓 ── */
+#dice-overlay{position:absolute;inset:0;z-index:1600;display:none;pointer-events:auto}
+#dice-overlay.is-open{display:block;animation:fx-echo .35s ease-out}
+.dice-veil{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 46%,rgba(42,28,16,.92) 0%,rgba(14,9,5,.96) 55%,rgba(4,3,2,.98) 100%)}
+.dice-stage{position:absolute;left:8%;right:8%;top:24%;bottom:18%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.2cqw;text-align:center;color:#ead7af;font-family:'LXGW WenKai','Noto Serif SC',serif;text-shadow:0 0 .3cqw #000,0 .2cqw .5cqw #000}
+.dice-label{font-size:4.2cqw;letter-spacing:.12em;color:#e9c98f}
+.dice-icon{width:34cqw;height:34cqw;background:url("assets/dice.webp") center/contain no-repeat;cursor:pointer;animation:bootBreath 2.4s ease-in-out infinite,diceGlow 2.4s ease-in-out infinite;transition:scale .2s ease}
+@keyframes bootBreath{0%,100%{transform:scale(.95)}50%{transform:scale(1.03)}}
+@keyframes diceGlow{0%,100%{filter:drop-shadow(0 0 1cqw rgba(214,140,60,.25))}50%{filter:drop-shadow(0 0 4cqw rgba(241,180,90,.6))}}
+.dice-hint,.dice-continue{font-size:3cqw;letter-spacing:.3em;color:rgba(226,200,150,.7);animation:diceBlink 1.8s ease-in-out infinite}
+@keyframes diceBlink{50%{opacity:.35}}
+.dice-number{font-size:15cqw;line-height:1;font-weight:700;color:#fff2d6;min-height:0;display:none}
+.dice-detail{font-size:3.3cqw;letter-spacing:.08em;color:#d8c09a;display:none}
+.dice-verdict{font-size:7.5cqw;letter-spacing:.4em;font-weight:700;display:none}
+.dice-continue{display:none}
+#dice-overlay[data-phase="rolling"] .dice-icon{animation:diceShake .12s linear infinite;pointer-events:none}
+@keyframes diceShake{0%{transform:rotate(-8deg) scale(.9)}50%{transform:rotate(8deg) scale(.95)}100%{transform:rotate(-8deg) scale(.9)}}
+#dice-overlay[data-phase="rolling"] .dice-hint,#dice-overlay[data-phase="result"] .dice-hint,#dice-overlay[data-phase="done"] .dice-hint{display:none}
+#dice-overlay[data-phase="rolling"] .dice-number,#dice-overlay[data-phase="result"] .dice-number,#dice-overlay[data-phase="done"] .dice-number{display:block}
+#dice-overlay[data-phase="result"] .dice-icon,#dice-overlay[data-phase="done"] .dice-icon{width:16cqw;height:16cqw;animation:none;opacity:.6}
+#dice-overlay[data-phase="result"] .dice-detail,#dice-overlay[data-phase="done"] .dice-detail,
+#dice-overlay[data-phase="result"] .dice-verdict,#dice-overlay[data-phase="done"] .dice-verdict{display:block;animation:fx-echo .5s ease-out}
+#dice-overlay[data-phase="done"] .dice-continue{display:block}
+#dice-overlay[data-tone="ok"] .dice-verdict{color:#e9c98f}
+#dice-overlay[data-tone="crit"] .dice-verdict{color:#ffe6a3;text-shadow:0 0 2cqw rgba(255,210,120,.8),0 0 .3cqw #000}
+#dice-overlay[data-tone="fail"] .dice-verdict{color:#c98b7e}
+#dice-overlay[data-tone="fumble"] .dice-verdict{color:#ff6a5a;text-shadow:0 0 2cqw rgba(200,30,20,.8),0 0 .3cqw #000}
+#dice-overlay[data-tone="fumble"] .dice-veil{background:radial-gradient(ellipse at 50% 46%,rgba(70,10,6,.9) 0%,rgba(20,4,2,.96) 60%,#050000 100%)}

@@ -26,5 +26,9 @@
  "bootEye": [
   "ref_skill.png",
   "One single emblem centered on a perfectly flat solid near-black background #0B0805, nothing else, no text, no frame. The emblem: an ancient occult sigil of a single slit-pupil eye, half-open, with a golden amber iris glowing faintly, drawn in dark gold ink lines with engraved texture, surrounded by a thin circle of tiny runes and a few curling tentacle-like strokes at the edges. Lovecraftian, 1920s occult manuscript style, aged gold and umber, subtle glow around the iris, bold and readable at small size."
+ ],
+ "dice": [
+  "ref_skill.png",
+  "One single object centered on a perfectly flat solid near-black background #0B0805, nothing else, no text, no frame. The object: a pair of antique ten-sided percentile dice (d10) carved from yellowed bone, with dark gold engraved numerals and tiny occult runes on the faces, worn edges, one die slightly overlapping the other, lit by warm candle light from above with a soft amber glow, 1920s Lovecraftian investigator mood, painterly hand-drawn style, highly readable silhouette."
  ]
 }
