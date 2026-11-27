@@ -766,6 +766,7 @@
   // 读 window.tcoaiReduceHorror() 或 CSS 属性选择器自行减弱/跳过
   function applyReduceHorror() {
     screen.dataset.reduceHorror = settingsState && settingsState.reduceHorror ? '1' : '0';
+    window.dispatchEvent(new Event('tcoai:reduce-horror'));
   }
   window.tcoaiReduceHorror = () => !!(settingsState && settingsState.reduceHorror);
 

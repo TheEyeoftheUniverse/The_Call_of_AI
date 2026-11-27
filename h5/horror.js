@@ -23,6 +23,9 @@
     'black_pit', 'emily_exit']);
   // 危险实体激活后换用的场景图：地点键 → 激活态图
   const ACTIVE_VARIANT = { living_room: 'living_room_active' };
+  // 弱化恐怖时换用的温和版本（同一场景：远/低机位、暖光、无畸形与血色；管家的头始终在画框外）
+  const SOFT_VARIANT = { living_room: 'living_room_soft', living_room_active: 'living_room_active_soft' };
+  const soften = (key) => (key && reduced() && SOFT_VARIANT[key]) || key;
   const sceneUrl = (key) => 'assets/scenes/' + key + '.webp';
 
   const reduced = () => typeof window.tcoaiReduceHorror === 'function' && window.tcoaiReduceHorror();
@@ -103,8 +106,8 @@
 
   function sceneFor(snap) {
     if (!snap.loc) return '';
-    if (snap.active.length && ACTIVE_VARIANT[snap.loc]) return ACTIVE_VARIANT[snap.loc];
-    return SCENES.has(snap.loc) ? snap.loc : '';
+    if (snap.active.length && ACTIVE_VARIANT[snap.loc]) return soften(ACTIVE_VARIANT[snap.loc]);
+    return SCENES.has(snap.loc) ? soften(snap.loc) : '';
   }
 
   // ── 基础演出 ────────────────────────────────────────────────
@@ -258,7 +261,7 @@
     if (newlyActive.length || newlyWarned.length) {
       // 危险实体首次惊动 / 激活：最强的一次演出
       const art = ACTIVE_VARIANT[next.loc] || ACTIVE_VARIANT[prev.loc] || Object.values(ACTIVE_VARIANT)[0];
-      if (art) flashArt(art, 2600);
+      if (art) flashArt(soften(art), 2600);
       shake(1.6, 1100);
       pulse('blood', 2200);
       buzz([90, 60, 220, 80, 420]);
@@ -281,6 +284,12 @@
     tremble(next.active.length > 0);
   }
 
+  // 游戏中途切换「弱化恐怖」：立刻换成对应版本的场景图
+  let lastState = null;
+  window.addEventListener('tcoai:reduce-horror', () => {
+    if (lastState) window.Horror.updateScene(lastState[0], lastState[1]);
+  });
+
   window.Horror = {
     snapshot,
     onTurn,
@@ -289,6 +298,7 @@
     playEffects,
     updateScene(gs, mapData) {
       try {
+        lastState = [gs, mapData];
         const snap = snapshot(gs, mapData);
         const key = sceneFor(snap);
         if (key) showScene(key); else hideScene();

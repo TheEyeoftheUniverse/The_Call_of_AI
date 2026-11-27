@@ -1,0 +1,22 @@
+{
+ "living_room": [
+  "ref_living.png",
+  "Style: match the reference image exactly - same room, hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border. Square composition, the scene fills the whole image. The same spacious dusty living room with sheeted furniture and an antique telephone on the coffee table. A towering figure in an old-fashioned butler's tailcoat stands motionless with its back to the viewer, close to the camera, facing the telephone. Stagnant, frozen air. CRUCIAL: the figure is extremely tall, so the top edge of the image cuts it off at the upper chest or shoulders - its neck and head are completely OUTSIDE the picture and never shown. Nothing above the shoulders is visible."
+ ],
+ "living_room_active": [
+  "ref_living.png",
+  "Style: match the reference image exactly - same room, hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border. Square composition, the scene fills the whole image. The same living room in terror: the towering butler has begun to turn toward the viewer, its spine bent at an impossible angle in the middle like a snapped bamboo joint, one arm hanging unnaturally long with long pale fingers, the body contorted. Faint blood-red light, motion smear, dread. CRUCIAL: the figure is extremely tall, so the top edge of the image cuts it off at the upper chest or shoulders - its neck and head are completely OUTSIDE the picture and never shown. Nothing above the shoulders is visible."
+ ],
+ "living_room_soft": [
+  "ref_living.png",
+  "Style: match the reference image exactly - same room, hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border. Square composition, the scene fills the whole image. Gentler and calmer, warm amber candle light, soft shadows, a quiet melancholic mood rather than horror. Low camera angle: we see the coffee table with the antique telephone, and beside it only the lower half of a very tall butler standing still - polished black shoes, neatly pressed trousers and the hem of a tailcoat, hands relaxed at its sides in white gloves. Nothing above its waist is in the picture. No blood, no distortion."
+ ],
+ "living_room_active_soft": [
+  "ref_living.png",
+  "Style: match the reference image exactly - same room, hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border. Square composition, the scene fills the whole image. Suspenseful but not gruesome, warm amber candle light, soft shadows, no blood, no red light, no distortion. Low camera angle: the very tall butler has turned toward the viewer and takes one calm, upright step forward - we see only its legs, polished shoes and the lower part of the tailcoat, one white-gloved hand slightly raised. Nothing above its waist is in the picture. The antique telephone on the table in the foreground."
+ ],
+ "living_room_active2": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - same room, hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border. Square composition, the scene fills the whole image. Close-up from a low camera angle inside a dusty old living room with sheeted furniture and an antique telephone on a coffee table. A towering figure in an old-fashioned butler's tailcoat looms over the viewer, so close and so tall that the top edge of the image cuts straight across its chest - there is no neck and no head anywhere in the picture. Its torso is twisted at an impossible angle like a snapped bamboo joint, one arm hanging unnaturally long, long pale fingers reaching down toward the viewer. Faint blood-red light, motion smear, dread."
+ ]
+}
