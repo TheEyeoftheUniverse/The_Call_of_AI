@@ -162,9 +162,13 @@
     const anim = window.FrameAnim;
     if (anim) {
       try {
-        if (busy && quiet) { if (anim.blinkNow) anim.blinkNow(); }
+        if (busy && quiet) {
+          if (anim.blinkNow) anim.blinkNow();
+          clearTimeout(S.quietTimer);
+          S.quietTimer = setTimeout(() => { if (S.busy) { try { anim.startWaiting(); } catch (e) {} } }, 900);
+        }
         else if (busy) anim.startWaiting();
-        else anim.stopWaiting();
+        else { clearTimeout(S.quietTimer); anim.stopWaiting(); }
       } catch (err) { /* 动画失败不影响功能 */ }
     }
     const screen = document.getElementById('screen');
@@ -367,6 +371,7 @@
     const body = isPlainObject(payload) ? payload : {};
     const input = document.getElementById('action-input');
 
+    S.lastMove = null; S.lastMicro = false;
     if (body.input !== undefined) {
       const text = String(body.input || '').trim();
       if (!text) return;
@@ -374,6 +379,8 @@
       appendLine('user', text);
       if (input) { input.value = ''; input.blur(); }
     } else if (body.move_to) {
+      S.lastMove = body.move_to;
+      S.lastMicro = !!(S.mapData && S.mapData.locations && S.mapData.locations[body.move_to] && S.mapData.locations[body.move_to].is_micro_scene);
       const room = (S.mapData && S.mapData.locations && S.mapData.locations[body.move_to]) || null;
       const known = room && room.display_name && room.display_name !== '?' && room.visited !== false;
       const going = known ? '（前往' + room.display_name + '）' : '（走向未知的房间）';
@@ -458,6 +465,7 @@
         try { renderProfile(data.game_state); } catch (err) { /* 忽略 */ }
       }
       if (window.Horror) {
+        if (S.lastMove && S.before && S.lastMicro) window.Horror.enterMicro(S.lastMove);
         window.Horror.updateScene(S.gameState, S.mapData);
         window.Horror.onTurn(S.before, window.Horror.snapshot(S.gameState, S.mapData));
       }
@@ -574,7 +582,17 @@
       left: point.x + 'px', top: point.y + 'px', width: size + 'px', height: size + 'px',
       transform: 'translate(-50%,-50%)', backgroundImage: 'url("assets/node-circle.webp")'
     });
-    node.textContent = label;
+    if (options.icon) {
+      const ic = document.createElement('span');
+      ic.className = 'node-icon';
+      ic.style.backgroundImage = 'url("assets/mapicons/' + options.icon + '.webp")';
+      const tx = document.createElement('span');
+      tx.className = 'node-label';
+      tx.textContent = label;
+      node.append(ic, tx);
+    } else {
+      node.textContent = label;
+    }
     node.setAttribute('aria-label', options.ariaLabel || label);
     node.setAttribute('aria-disabled', String(!options.reachable));
     node.classList.toggle('unreachable', !options.current && !options.reachable);
@@ -584,6 +602,17 @@
       sendAction({ move_to: key });
     });
     return node;
+  }
+
+  // 地点图标：优先按地点键，其次按模组里写的 mdi 图标名
+  const ICON_BY_KEY = { black_pit: 'pit', emily_exit: 'pit', outside: 'flag', ritual_chamber: 'ritual' };
+  const ICON_BY_MDI = { 'mdi-bed-empty': 'bed', 'mdi-bookshelf': 'bookshelf', 'mdi-television-classic': 'telephone',
+    'mdi-pot-steam': 'pot', 'mdi-door-open': 'door', 'mdi-stairs-down': 'stairs_down', 'mdi-fire': 'ritual',
+    'mdi-flag': 'flag', 'mdi-stairs': 'stairs_up' };
+  function iconOf(key, room) {
+    if (ICON_BY_KEY[key]) return ICON_BY_KEY[key];
+    if (/hallway|corridor/.test(key)) return 'corridor';
+    return ICON_BY_MDI[room && room.icon] || '';
   }
 
   function renderMap(mapData) {
@@ -664,9 +693,14 @@
       const isCurrent = key === current;
       const known = isCurrent || !!room.visited;
       const name = String(room.display_name || key);
+      // 危险（已知危险实体所在）填红、有 NPC 填绿：沿用旧前端的地图标注机制
+      const danger = (mapData.danger_locations || []).indexOf(key) >= 0;
+      const npc = (mapData.npc_locations || []).indexOf(key) >= 0;
       const node = makeNode(key, known ? name : '?', points[key], nodeSize, {
-        current: isCurrent, reachable: reach.has(key), ariaLabel: known ? name : '未探索地点',
-        extraClass: [isCurrent ? 'is-current' : (known ? '' : 'is-unknown'), name.length >= 4 && known ? 'is-long' : ''].join(' ').trim()
+        current: isCurrent, reachable: reach.has(key), ariaLabel: (known ? name : '未探索地点') + (danger ? '（危险）' : npc ? '（有人）' : ''),
+        icon: known ? iconOf(key, room) : '',
+        extraClass: [isCurrent ? 'is-current' : (known ? '' : 'is-unknown'), name.length >= 4 && known ? 'is-long' : '',
+          danger ? 'is-danger' : '', !danger && npc ? 'is-npc' : ''].join(' ').trim()
       });
       node.setAttribute('aria-current', isCurrent ? 'location' : 'false');
       mapNodes[key] = node;
@@ -695,7 +729,7 @@
       line(parent, pick, false);
       const name = String(room.display_name || key);
       const node = makeNode(key, name, pick, size, {
-        reachable: reach.has(key), ariaLabel: '子节点：' + name, extraClass: 'is-micro'
+        reachable: reach.has(key), ariaLabel: '子节点：' + name, extraClass: 'is-micro', icon: 'eye'
       });
       mapWorld.append(node);
     });

@@ -1309,8 +1309,7 @@
     const coverBox = P(27, 15.6, 46, 46 / (1105 / 1220) * 9 / 16);
     // 相框中间是不透明的深色底：插画叠在相框之上，按实测镂空位置内缩
     const art = make('div', 'pv-layer pv-module-art');
-    box(art, P(coverBox.leftPct + coverBox.widthPct * 0.075, coverBox.topPct + coverBox.heightPct * 0.065,
-      coverBox.widthPct * 0.845, coverBox.heightPct * 0.845));
+    box(art, coverBox);
     art.style.zIndex = 3;
     card.append(art);
     layer(card, 'profile', 'assets/frames/photo_frame_blank.webp', coverBox, { zIndex: 2 });
@@ -1656,6 +1655,24 @@
     });
   }
 
+  const AVATAR_PROFS = ['detective', 'doctor', 'journalist', 'professor', 'private_bodyguard', 'antiquarian'];
+  function avatarUrl(profession, sex) {
+    const prof = AVATAR_PROFS.indexOf(profession) >= 0 ? profession : 'detective';
+    return assetUrl('profile', 'assets/avatars/' + prof + '_' + (sex === '女' ? 'f' : 'm') + '.webp');
+  }
+  // 文字放不下就缩小字号，直到装进自己的框
+  function fitText(node, minScale) {
+    if (!node || !node.isConnected) return;
+    node.style.fontSize = '';
+    const base = parseFloat(getComputedStyle(node).fontSize) || 12;
+    let size = base;
+    const floor = base * (minScale || 0.6);
+    while ((node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1) && size > floor) {
+      size -= 0.5;
+      node.style.fontSize = size + 'px';
+    }
+  }
+
   function renderProfileHeader() {
     const player = profileState && profileState.game_state && profileState.game_state.player
       ? profileState.game_state.player : null;
@@ -1686,6 +1703,12 @@
     }
     const bio = player.background && player.background.personal_description;
     setSlot('introBio', bio);
+    const portrait = profileView.querySelector('.pv-portrait');
+    if (portrait) {
+      const card = cardPreview || {};
+      portrait.style.backgroundImage = 'url("' + avatarUrl(card.profession || player.profession, card.sex || player.sex) + '")';
+    }
+    requestAnimationFrame(() => Object.keys(profileSlots).forEach((id) => fitText(profileSlots[id], id === 'introBio' ? 0.75 : 0.6)));
   }
 
   // 状态行：hp/san 比例 → 正常/受伤/重伤/倒下/失常（与旧前端口径一致）

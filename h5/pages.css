@@ -611,3 +611,25 @@
 .pv-help-slip::before { content: ''; position: absolute; top: -.9cqw; left: 50%; width: 1.8cqw; height: 1.8cqw; margin-left: -.9cqw; border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #c9584a, #5a1410); box-shadow: 0 .3cqw .5cqw rgba(0,0,0,.6); }
 .pv-help-slip b { font-size: 2.6cqw; letter-spacing: .2em; }
+/* 头像：在底框镂空之下，压暗、做旧 */
+.pv-portrait { background-size: cover; background-position: center 30%; filter: sepia(.35) contrast(1.05) brightness(.92); }
+/* 头部文字：垂直居中、不溢出；简介居中 */
+#view-profile .pv-text { overflow: hidden; }
+#view-profile .pv-group .pv-text--wrap { justify-content: center !important; text-align: center !important; align-items: center; line-height: 1.5; }
+.pv-skill-cell .pv-cell-label, .pv-item-label { overflow: hidden; text-overflow: clip; }
+/* 模组封面：用相框镂空遮罩裁出插画，回形针留在上面 */
+.pv-module-art { rotate: none !important; box-shadow: none !important; filter: sepia(.3) brightness(.85);
+  -webkit-mask: url("assets/pages/profile/frames/photo_hole_mask.png") center/100% 100% no-repeat;
+          mask: url("assets/pages/profile/frames/photo_hole_mask.png") center/100% 100% no-repeat; }
+/* 制作人员：正文区放大并居中在弹窗里 */
+.pv-credits .pv-dialog-body { left: 18% !important; width: 64% !important; top: 37.5% !important; height: 26% !important;
+  display: flex; flex-direction: column; justify-content: safe center; }
+.pv-credits .pv-dialog-body p { font-size: 2.7cqw; line-height: 1.5; }
+.pv-credits .pv-dialog-body p:nth-child(odd) { font-size: 2.3cqw; }
+/* 按钮悬停：颤抖幅度加大 */
+@keyframes fx-twitch {
+  0% { rotate: 0deg; translate: 0 -.55cqw; } 20% { rotate: -1.8deg; translate: -.35cqw -.7cqw; } 40% { rotate: 1.5deg; translate: .3cqw -.45cqw; }
+  60% { rotate: -1deg; translate: -.2cqw -.6cqw; } 80% { rotate: .6deg; translate: .1cqw -.5cqw; } 100% { rotate: 0deg; translate: 0 -.55cqw; }
+}
+.fx-btn.is-hover { animation: fx-ember 2.6s ease-in-out infinite, fx-twitch .42s steps(5, end) 1; }
+.pv-btn-content.is-hover { animation: fx-twitch .42s steps(5, end) 1; }

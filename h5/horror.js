@@ -22,9 +22,13 @@
     'first_floor_hallway', 'living_room', 'kitchen', 'outside', 'basement', 'ritual_chamber',
     'black_pit', 'emily_exit']);
   // 危险实体激活后换用的场景图：地点键 → 激活态图
-  const ACTIVE_VARIANT = { living_room: 'living_room_active' };
+  // 追逐中客厅背景用「异常态」（身体明显折断）；「激活态」只用来在惊动那一刻整屏闪现
+  const ACTIVE_VARIANT = { living_room: 'living_room_abnormal' };
+  const FLASH_ART = { living_room: 'living_room_active' };
+  // 子节点（micro_scenes）进入时的背景图
+  const MICRO_ART = { master_bedroom_peek: 'peek', guest_bedroom_peek: 'peek', study_peek: 'peek', kitchen_suicide: 'kitchen_knife' };
   // 弱化恐怖时换用的温和版本（同一场景：远/低机位、暖光、无畸形与血色；管家的头始终在画框外）
-  const SOFT_VARIANT = { living_room: 'living_room_soft', living_room_active: 'living_room_active_soft' };
+  const SOFT_VARIANT = { living_room: 'living_room_soft', living_room_active: 'living_room_active_soft', living_room_abnormal: 'living_room_active_soft' };
   const soften = (key) => (key && reduced() && SOFT_VARIANT[key]) || key;
   const sceneUrl = (key) => 'assets/scenes/' + key + '.webp';
 
@@ -110,7 +114,7 @@
   let sceneOverride = null;
   function sceneFor(snap) {
     if (!snap.loc) return '';
-    if (sceneOverride && sceneOverride.loc === snap.loc) return sceneOverride.key;
+    if (sceneOverride && (sceneOverride.loc === snap.loc || sceneOverride.loc === '*')) return sceneOverride.key;
     sceneOverride = null;
     // 艾米莉：门锁着时是关着的门（门缝下有她的脚影），开门后才看得到她
     if (snap.loc === 'guest_bedroom' && !snap.doorOpen) return 'guest_bedroom_closed';
@@ -164,7 +168,15 @@
   }
 
   // 整屏闪现一张插画（激活态）
-  function flashArt(key, ms) {
+  function flashArt(key, ms, text) {
+    // 红字压在糊脸大图之上，和大图同时出现
+    if (text) {
+      const t = el('fx-flash-text', 'fx-flash-text');
+      t.textContent = text;
+      t.style.setProperty('--fx-dur', ms + 'ms');
+      restartClass(t, 'is-on');
+      glitchSpan(t);
+    }
     const f = el('fx-flash', 'fx-flash');
     f.style.backgroundImage = 'url("' + sceneUrl(key) + '")';
     f.style.setProperty('--fx-peak', String(reduced() ? 0.5 : 1));
@@ -266,14 +278,20 @@
     });
   }
 
+  const GLITCH_DELAY = 2000;
+  let firstGlitchAt = 0;
+  let firstGlitchText = '';   // 本回合正文里第一处乱码（红字）开始闪烁的时刻
   function animateSpans(spans, effects) {
+    const g = spans.findIndex((sp) => sp.dataset.kind === 'GLITCH');
+    if (g >= 0 && !firstGlitchAt) { firstGlitchAt = Date.now() + GLITCH_DELAY + g * 120; firstGlitchText = spans[g].textContent; }
     const echoes = {};
     (Array.isArray(effects) ? effects : []).forEach((e) => { if (e && e.type === 'echo_text') echoes[e.inline_id] = e.phases; });
     spans.forEach((span, i) => {
-      if (span.dataset.kind === 'GLITCH') setTimeout(() => glitchSpan(span), 250 + i * 120);
+      // 红字晚一拍才「醒过来」：先当普通文字读，2 秒后变红闪烁（与惊动管家的糊脸大图同一时刻）
+      if (span.dataset.kind === 'GLITCH') setTimeout(() => { span.classList.add('is-awake'); glitchSpan(span); }, GLITCH_DELAY + i * 120);
       else echoSpan(span, echoes[span.dataset.id]);
     });
-    if (spans.some((s) => s.dataset.kind === 'GLITCH')) { shake(0.3, 300); buzz([20, 30, 20]); }
+    if (spans.some((s) => s.dataset.kind === 'GLITCH')) setTimeout(() => { shake(0.3, 300); buzz([20, 30, 20]); }, GLITCH_DELAY);
   }
 
   // 比较回合前后状态，决定演出
@@ -282,13 +300,30 @@
     const newlyActive = next.active.filter((n) => prev.active.indexOf(n) < 0);
     const newlyWarned = next.warned.filter((f) => prev.warned.indexOf(f) < 0);
     if (newlyActive.length || newlyWarned.length) {
-      // 危险实体首次惊动 / 激活：最强的一次演出
-      const art = ACTIVE_VARIANT[next.loc] || ACTIVE_VARIANT[prev.loc] || Object.values(ACTIVE_VARIANT)[0];
-      if (art) flashArt(soften(art), 2600);
-      shake(1.6, 1100);
-      pulse('blood', 2200);
-      buzz([90, 60, 220, 80, 420]);
-      setTimeout(blink, 500);
+      // 初遇 / 惊动危险实体：分两拍。
+      // 第一拍：背景正常切到客厅（静止的管家）；第二拍：正文播到红字那段时，
+      // 激活态大图整屏糊脸 + 震动 + 血色暗角。弱化恐怖：不糊脸，只把背景淡入温和的激活态。
+      const room = Object.keys(FLASH_ART).find((r) => r === next.loc || r === prev.loc) || 'living_room';
+      sceneOverride = { loc: next.loc, key: soften(room) };
+      showScene(soften(room));
+      const wait = firstGlitchAt ? Math.max(400, firstGlitchAt - Date.now()) : 1800;
+      const firstGlitchTextFor = firstGlitchText;
+      setTimeout(() => {
+        if (reduced()) {
+          sceneOverride = { loc: next.loc, key: SOFT_VARIANT[FLASH_ART[room]] || soften(room) };
+          showScene(sceneOverride.key);
+          shake(0.6, 500);
+          buzz([60]);
+        } else {
+          flashArt(FLASH_ART[room], 3000, firstGlitchTextFor);
+          shake(1.6, 1100);
+          pulse('blood', 2200);
+          buzz([90, 60, 220, 80, 420]);
+          setTimeout(blink, 500);
+          // 闪现之后背景停在异常态
+          setTimeout(() => { sceneOverride = { loc: next.loc, key: ACTIVE_VARIANT[room] || room }; showScene(sceneOverride.key); }, 1600);
+        }
+      }, wait);
     } else {
       const sanLoss = prev.san !== null && next.san !== null ? prev.san - next.san : 0;
       const hpLoss = prev.hp !== null && next.hp !== null ? prev.hp - next.hp : 0;
@@ -304,6 +339,8 @@
         buzz([160]);
       }
     }
+    firstGlitchAt = 0;
+    firstGlitchText = '';
     tremble(next.active.length > 0);
     if (next.knocked && !prev.knocked && !next.doorOpen) {
       sceneOverride = { loc: next.loc, key: 'guest_bedroom_closed' };
@@ -334,6 +371,15 @@
       } catch (e) { /* 忽略 */ }
     },
     hideScene,
+    // 进入子节点（门缝 / 以刀自尽）：背景换成对应插画
+    enterMicro(key) {
+      const art = MICRO_ART[key];
+      if (!art) return;
+      sceneOverride = { loc: '*', key: art };
+      showScene(art);
+      shake(0.5, 400);
+      buzz([40, 60, 40]);
+    },
     // 手动调试用
     test(kind) {
       if (kind === 'threat') onTurn({ san: 50, hp: 10, active: [], warned: [], loc: 'living_room' }, { san: 50, hp: 10, active: ['管家'], warned: [], loc: 'living_room' });

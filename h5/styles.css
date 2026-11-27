@@ -111,7 +111,8 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 .fx-flash.is-on{animation:fx-flash var(--fx-dur,2400ms) ease-out both}
 
 /* ── 文字演出 ── */
-.fx-glitch-text{color:#f2d7a8;text-shadow:.15cqw 0 rgba(200,30,30,.75),-.15cqw 0 rgba(60,160,200,.5)}
+.fx-glitch-text{transition:color .3s ease}
+#story-copy.prose .fx-glitch-text.is-awake{color:#ff9a8a;text-shadow:0 0 .25cqw #000,0 0 .25cqw #000,.18cqw 0 rgba(220,30,30,.9),-.18cqw 0 rgba(60,160,200,.55)}
 .fx-glitch-text.fx-glitch{animation:fx-jitter 90ms steps(2,end) 12}
 @keyframes fx-jitter{50%{translate:.2cqw -.1cqw}}
 .fx-echo-text{color:#e9c98f}
@@ -120,10 +121,14 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 #story-copy.prose p.system-echo{font-family:ui-monospace,Menlo,monospace;font-size:2.7cqw;letter-spacing:.12em;color:#c9584a;text-shadow:0 0 .6cqw rgba(201,88,74,.55);border-left:.3cqw solid rgba(201,88,74,.5);padding-left:1.6cqw;animation:fx-echo .9s ease-out}
 .input.fx-possessed{color:#d0645a;text-shadow:0 0 .6cqw rgba(208,100,90,.6)}
 
-/* 正文字体：主持人叙述用朱雀仿宋（OFL，旧档案/排印文书质感），玩家发言用思源宋体粗体区分 */
-@font-face{font-family:'Zhuque Fangsong';src:url("assets/fonts/ZhuqueFangsong.woff2") format("woff2");font-weight:400;font-display:swap}
-#story-copy.prose{font-family:'Zhuque Fangsong','Noto Serif SC','Songti SC',serif;font-size:3.45cqw;letter-spacing:.05em}
-#story-copy.prose p.player{font-family:'Noto Serif SC','Songti SC',serif;font-size:3.15cqw}
+/* 正文：霞鹜文楷（OFL，调查员手稿感），白字 + 黑色描边阴影，字号加大、行距放宽 */
+@font-face{font-family:'LXGW WenKai';src:url("assets/fonts/LXGWWenKai-Medium.woff2") format("woff2");font-weight:400 700;font-display:swap}
+#story-copy.prose{font-family:'LXGW WenKai','Noto Serif SC','Songti SC',serif;font-size:3.95cqw;line-height:1.82;letter-spacing:.045em;color:#fbf6ec;
+  text-shadow:0 0 .25cqw #000,0 0 .25cqw #000,0 .15cqw .35cqw #000,0 0 1.4cqw rgba(0,0,0,.85);
+  padding:1.4cqw 3cqw 4cqw 2cqw}
+#story-copy.prose p{margin:0 0 1.15em;text-align:justify}
+#story-copy.prose p.player{font-family:'LXGW WenKai','Noto Serif SC',serif;font-size:3.7cqw;color:#f3d79b;font-weight:700;margin-left:16%}
+.pv-module-desc{font-family:'LXGW WenKai','Noto Serif SC',serif !important}
 /* 子节点（micro_scenes）：暗红小菱形，危险的岔路 */
 #map-inner .node.is-micro{background-image:none !important;border-radius:28%;line-height:1.05;padding:.2em;background:radial-gradient(circle,#3a0e0a 0%,#1a0605 70%);border:.25cqw solid #b0483a;box-shadow:0 0 1cqw rgba(176,72,58,.6);font-size:1.6cqw;color:#f0c8b8;animation:fx-micro 2.6s ease-in-out infinite}
 #map-inner .node.is-micro{text-indent:0}
@@ -137,3 +142,27 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 @keyframes fx-mapblood{50%{opacity:.7}}
 #screen[data-reduce-horror="1"] #map-inner.is-threat::after{animation:none;opacity:.45}
 #screen #action-input:focus,#screen #action-input:focus-visible{outline:none}
+/* 地图节点：图标在上、名字在下；危险填红、有人填绿 */
+#map-inner .node{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.1em}
+#map-inner .node .node-icon{display:block;width:44%;height:40%;background:center/contain no-repeat;filter:drop-shadow(0 .1cqw .1cqw #000);pointer-events:none}
+#map-inner .node .node-label{display:block;line-height:1;pointer-events:none}
+#map-inner .node.is-stairs .node-icon,#map-inner .node.is-unknown .node-icon{display:none}
+#map-inner .node.is-micro .node-icon{width:52%;height:46%;filter:sepia(1) hue-rotate(-35deg) saturate(3) brightness(.9)}
+#map-inner .node.is-danger{box-shadow:inset 0 0 0 30cqw rgba(150,16,10,.62),0 0 1.4cqw rgba(200,30,20,.8);border-radius:50%;animation:fx-danger 1.8s ease-in-out infinite}
+@keyframes fx-danger{50%{box-shadow:inset 0 0 0 30cqw rgba(190,22,14,.78),0 0 2.2cqw rgba(230,40,25,.95)}}
+#map-inner .node.is-npc{box-shadow:inset 0 0 0 30cqw rgba(40,110,52,.55),0 0 1.2cqw rgba(70,170,90,.6);border-radius:50%}
+#screen[data-reduce-horror="1"] #map-inner .node.is-danger{animation:none}
+/* 正文区一直延伸到地图下方：主持人铭牌浮在文字之上，滚动条贯通；首行从铭牌下面开始 */
+#story-label{z-index:3}
+#story-copy.prose{padding-top:7.2cqw;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 1.5%,#000 93%,transparent 100%);
+          mask-image:linear-gradient(to bottom,transparent 0,#000 1.5%,#000 93%,transparent 100%)}
+
+/* 主持人铭牌：文字往上滚过时被铭牌纸片盖住 */
+#story-label{background:url("assets/nameplate.webp") center/100% 100% no-repeat;filter:drop-shadow(0 .3cqw .4cqw rgba(0,0,0,.7))}
+/* 糊脸大图上的红字：压在大图之上，居中偏下 */
+.fx-flash-text{position:absolute;left:8%;right:8%;top:58%;z-index:1450;pointer-events:none;opacity:0;text-align:center;
+  font-family:'LXGW WenKai','Noto Serif SC',serif;font-size:5.2cqw;line-height:1.6;letter-spacing:.08em;color:#ff8f80;
+  text-shadow:0 0 .3cqw #000,0 0 .3cqw #000,0 0 .3cqw #000,.25cqw 0 rgba(220,20,20,.95),-.25cqw 0 rgba(60,160,200,.6),0 0 2cqw rgba(0,0,0,.9)}
+@keyframes fx-flash-text{0%{opacity:0}6%{opacity:1}12%{opacity:.3}18%{opacity:1}75%{opacity:1}100%{opacity:0}}
+.fx-flash-text.is-on{animation:fx-flash-text var(--fx-dur,3000ms) ease-out both}
