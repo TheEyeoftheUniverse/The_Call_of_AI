@@ -516,3 +516,30 @@
   font-size: 3cqw;
   color: #EBD5AC;
 }
+
+/* ── 2026-11-28：技能 / 持有物图标 ───────────────────────────── */
+.pv-skill-cell { gap: 0.15em; justify-content: center; }
+.pv-skill-icon { width: 38%; aspect-ratio: 1; object-fit: contain; filter: drop-shadow(0 0.2cqw 0.2cqw rgba(0,0,0,.6)); }
+.pv-skill-cell .pv-cell-label { font-size: 2.3cqw; white-space: nowrap; }
+.pv-skill-cell .pv-cell-value { font-size: 2.9cqw; font-weight: 700; }
+.pv-item-image { filter: drop-shadow(0 0.25cqw 0.3cqw rgba(0,0,0,.65)); }
+.pv-icon-list p { display: flex; align-items: center; gap: 0.7em; margin: 0 0 0.45em; }
+.pv-list-icon { width: 2.4em; height: 2.4em; object-fit: contain; flex: none; filter: drop-shadow(0 0.2cqw 0.2cqw rgba(0,0,0,.6)); }
+.pv-list-name { flex: 1; }
+.pv-list-value { font-weight: 700; color: #EBD5AC; }
+
+/* ── 2026-11-28：按钮联动反馈（底图 + 图标 + 文字一起动，缩放中心=按钮中心） ── */
+.pv-btn:hover, .pv-btn:active { transform: none; }
+.pv-btn, .pv-btn-content { transition: transform 170ms cubic-bezier(.3,.7,.4,1), filter 170ms ease; }
+.pv-btn.is-hover:not(:disabled) { transform: translateY(-0.5cqw); filter: brightness(1.1) drop-shadow(0 1.1cqw 1.2cqw rgba(18,10,4,.55)); }
+.pv-btn-content.is-hover { transform: translateY(-0.5cqw); }
+.pv-btn.is-press:not(:disabled) { transform: scale(0.95); filter: brightness(0.9); transition-duration: 90ms; }
+.pv-btn-content.is-press { transform: scale(0.95); transition-duration: 90ms; }
+.pv-toggle.is-hover, .pv-toggle.is-press { transform: none; }
+
+/* 角色卡模式（个人信息页同一套 UI） */
+.pv-card-hint-line { position: absolute; z-index: 5; text-align: center; font-size: 2.6cqw; letter-spacing: .08em; color: #3b2818; text-shadow: 0 1px 0 rgba(255,236,196,.4); pointer-events: none; }
+.pv-card-action { display: flex; align-items: center; justify-content: center; background-size: contain; background-repeat: no-repeat; background-position: center; }
+.pv-card-action-label { font-size: 3.1cqw; font-weight: 700; letter-spacing: .12em; color: #2b1d12; text-shadow: 0 1px 0 rgba(255,236,196,.45); pointer-events: none; }
+#view-profile.is-card-preview [data-tab="clues"], #view-profile.is-card-preview [data-glow-for="clues"] { opacity: .45; }
+.pv-settings-entry { display: flex; align-items: center; justify-content: center; }

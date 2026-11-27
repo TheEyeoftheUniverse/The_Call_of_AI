@@ -7,7 +7,7 @@ const screen=document.getElementById('screen');
 const storyLabelLayout={"x": 11.553030303030305, "y": 6.034125228635837, "w": 18.813131313131315, "h": 4.9502318261091505, "fontSize": 2.9152525252525257};
 const NS='http://www.w3.org/2000/svg';
 for(const item of mapping.items){
- if(['node','routes','selection-indicator'].includes(item.kind)||item.id==='room-nameplate')continue;
+ if(['node','routes','selection-indicator'].includes(item.kind)||item.id==='room-nameplate'||item.hidden)continue;
  const t=item.target;const pos=item.id==='story-label'?storyLabelLayout:(t.local||t);const parent=document.getElementById(t.parent);
  if(!parent)throw Error(`Missing parent: ${t.parent}`);
  let el;
@@ -83,7 +83,7 @@ const reachable=key=>graph.edges.some(edge=>!edge.locked&&
  ((edge.from===graph.current_location&&edge.to===key)||(edge.to===graph.current_location&&edge.from===key)));
 function appendLine(speaker,line){
  const p=document.createElement('p');p.className=speaker==='你'?'player':'host';
- p.textContent=speaker+'：'+line;prose.append(p);prose.scrollTop=prose.scrollHeight;
+ p.textContent=line;prose.append(p);prose.scrollTop=prose.scrollHeight;
 }
 function component(item,id){
  const el=document.createElement('div');el.id=id;el.className='component '+item.kind;

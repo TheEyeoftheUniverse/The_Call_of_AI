@@ -232,9 +232,16 @@
   }
 
   // 开始 → POST /start（不带 character_card）；409 → 通用弹窗问覆盖 → force_new 重发
-  async function startGame(forceNew) {
+  // 开局一律带上当前调查员卡（主页角色卡里看到的那张；没有就先随机一张），
+  // 保证主页卡与局内个人信息是同一个人
+  async function startGame(forceNew, card) {
     const body = { module_index: S.moduleIndex };
     if (forceNew) body.force_new = true;
+    if (!card) {
+      const pages = window.__PAGES__;
+      try { card = pages && typeof pages.ensureCard === 'function' ? await pages.ensureCard() : null; } catch (err) { card = null; }
+    }
+    if (card) body.character_card = card;
     const res = await api('/start', { method: 'POST', body: withCustomApi(body) });
 
     if (res.status === 409 && !forceNew) {
@@ -243,7 +250,7 @@
         paragraphs: ['检测到未完成的存档。开始新游戏会覆盖当前进度，是否继续？'],
         actions: [
           { label: '取消' },
-          { label: '确认覆盖', onSelect: () => { startGame(true); } }
+          { label: '确认覆盖', onSelect: () => { startGame(true, card); } }
         ]
       });
       return;
@@ -320,16 +327,13 @@
     return document.getElementById('story-copy');
   }
 
-  function speakerOf(role) {
-    return role === 'user' ? '你' : '主持人';
-  }
-
   function appendLine(role, content) {
     const prose = proseNode();
     if (!prose) return;
     const p = document.createElement('p');
     p.className = role === 'user' ? 'player' : 'host';
-    p.textContent = speakerOf(role) + '：' + String(content === undefined || content === null ? '' : content);
+    // 不再加「你：」「主持人：」前缀：主持人已有铭牌，玩家发言靠右对齐区分
+    p.textContent = String(content === undefined || content === null ? '' : content);
     prose.append(p);
     prose.scrollTop = prose.scrollHeight;
   }
@@ -442,7 +446,7 @@
   // 只画玩家所在楼层；跨楼层的连接画成楼梯标记（可点）。节点按本层坐标范围等比缩放到
   // 「地图」标签右侧的可见区，不需要拖动。可见区取自 .map::before 的裁剪多边形。
   const NS = 'http://www.w3.org/2000/svg';
-  const MAP_AREA = { left: 0.34, right: 0.9, top: 0.27, bottom: 0.92 };   // 占 #map-inner 的比例
+  const MAP_AREA = { left: 0.30, right: 0.90, top: 0.25, bottom: 0.93 };   // 占 #map-inner 的比例
   const NODE_FRACTION = 0.30;   // 节点直径 = 地图高度 × 此比例
   const FLOOR_NAMES = { '-1': '地下', 0: '地面', 1: '一楼', 2: '二楼', 3: '三楼' };
   let mapNodes = {};
@@ -500,6 +504,8 @@
   function hideSampleMap() {
     const host = document.getElementById('map-inner');
     if (!host) return;
+    // app.js 的样例底纹层（小块平移底图）整层藏掉，只留接线后的 .map-world
+    host.querySelectorAll('.map-world').forEach((layer) => { if (layer !== mapWorld) layer.style.display = 'none'; });
     ['#routes', '#selection-ring', '#room-nameplate'].forEach((sel) => {
       const node = host.querySelector(sel);
       if (node) node.style.display = 'none';
@@ -519,7 +525,8 @@
     const minC = Math.min(...coords.map((c) => c[0])), maxC = Math.max(...coords.map((c) => c[0]));
     const minR = Math.min(...coords.map((c) => c[1])), maxR = Math.max(...coords.map((c) => c[1]));
     const spanC = Math.max(maxC - minC, 1e-6), spanR = Math.max(maxR - minR, 1e-6);
-    const scale = Math.min((area.x1 - area.x0) / spanC, (area.y1 - area.y0) / spanR);
+    // 节点少时别拉到两端：相邻格最多隔 2.4 个节点直径
+    const scale = Math.min((area.x1 - area.x0) / spanC, (area.y1 - area.y0) / spanR, nodeSize * 2.4);
     const offX = area.x0 + ((area.x1 - area.x0) - spanC * scale) / 2;
     const offY = area.y0 + ((area.y1 - area.y0) - spanR * scale) / 2;
     const points = {};
@@ -577,7 +584,7 @@
 
     // 跨楼层连接 → 楼梯标记：优先放在连接点下方（下楼）/上方（上楼），放不下换另一侧，仍与节点重叠就横向错开
     // 楼梯标记更小，允许用到可见区的真实上下边界（.map::before 裁剪多边形 23%–96%）
-    const top = height * 0.23 + nodeSize * 0.4, bottom = height * 0.96 - nodeSize * 0.4;
+    const top = height * 0.22 + nodeSize * 0.4, bottom = height * 0.95 - nodeSize * 0.4;
     const taken = Object.values(points);
     const clear = (pt) => taken.every((q) => Math.hypot(q.x - pt.x, q.y - pt.y) >= nodeSize * 0.9);
     const placeStairs = (origin, down) => {
@@ -647,12 +654,9 @@
       mapWorld.append(node);
     });
 
-    // 3) 楼层名
-    const badge = document.createElement('div');
-    badge.className = 'map-floor-badge';
-    badge.setAttribute('data-wiring-map', 'floor');
-    badge.textContent = floorName(floor);
-    mapWorld.append(badge);
+    // 3) 楼层名：并进左侧「地图」铭牌（右上角会被外框藤蔓挡住）
+    const plate = document.getElementById('map-nameplate');
+    if (plate) plate.textContent = '地图·' + floorName(floor);
     return true;
   }
   // ── 个人信息页：game_state → 现有文本槽 ──────────────────────

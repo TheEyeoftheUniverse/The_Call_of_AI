@@ -22,7 +22,9 @@
   };
   // 以下两行 shader 为已实测版本，逐字照用
   const VERT = 'attribute vec2 p;varying vec2 v;void main(){v=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}';
-  const FRAG = 'precision mediump float;varying vec2 v;uniform sampler2D t;void main(){vec3 c=texture2D(t,vec2(v.x*0.5,v.y)).rgb;float a=texture2D(t,vec2(0.5+v.x*0.5,v.y)).r;gl_FragColor=vec4(c,a);}';
+  // 2026-11-28：素材是绿幕出的，边缘与半透明处有绿色溢色 → 片元里去绿（G 不超过 max(R,B)）。
+  // 外框是金棕色系（G 约为 R 的 0.7–0.85），把 G 压到 R×0.86 以内：绿/黄绿光变回金色，正常颜色基本不变。
+  const FRAG = 'precision mediump float;varying vec2 v;uniform sampler2D t;void main(){vec3 c=texture2D(t,vec2(v.x*0.5,v.y)).rgb;float a=texture2D(t,vec2(0.5+v.x*0.5,v.y)).r;c.g=min(c.g,max(c.r*0.86,c.b));gl_FragColor=vec4(c,a);}';
 
   // 视频与静态外框（assets/outer-frame-video.png，取自 frame-waiting 首帧）之间用透明度过渡，避免起停跳变
   const FADE_MS = 450;
@@ -39,6 +41,7 @@
     broken: {},        // name -> true（素材加载失败）
     mode: 'idle',      // idle | waiting | blink
     fading: null,      // stop() 后淡出期间继续绘制的片名
+    pendingStop: null, // stopWaiting() 后等当前一遍播完
     fadeTimer: 0,
     raf: 0,
     blinkTimer: 0,
@@ -277,7 +280,8 @@
     const delay = BLINK_MIN + Math.random() * (BLINK_MAX - BLINK_MIN);
     S.blinkTimer = window.setTimeout(() => {
       S.blinkTimer = 0;
-      if (S.failed || isHidden() || S.mode === 'waiting' || S.broken.blink) {
+      const calm = typeof window.tcoaiReduceHorror === 'function' && window.tcoaiReduceHorror();   // 弱化恐怖：不眨眼
+      if (S.failed || isHidden() || S.mode === 'waiting' || S.broken.blink || calm) {
         scheduleBlink();
         return;
       }
@@ -335,12 +339,33 @@
       try {
         if (!S.booted) boot();
         if (S.failed) return;
+        if (S.pendingStop && S.mode === 'waiting' && S.videos.waiting) {
+          // 上一遍还没播完又开始等待：接着循环，不从头重播
+          S.pendingStop = null;
+          S.videos.waiting.loop = true;
+          return;
+        }
         play('waiting');
       } catch (err) { /* 静默降级 */ }
     },
+    // 出结果时不硬切：关掉循环，让当前这一遍自然播完（末帧与静态外框一致）再淡出
     stopWaiting() {
       try {
-        if (S.mode === 'waiting') stop();
+        if (S.mode !== 'waiting') return;
+        const video = S.videos.waiting;
+        if (!video || video.paused || !isFinite(video.duration) || !video.duration) { stop(); return; }
+        video.loop = false;
+        const token = {};
+        S.pendingStop = token;
+        const finish = () => {
+          video.removeEventListener('ended', finish);
+          if (S.pendingStop !== token) return;
+          S.pendingStop = null;
+          if (S.mode === 'waiting') stop();
+        };
+        video.addEventListener('ended', finish);
+        // 兜底：ended 不触发（后台标签页等）时按剩余时长收尾
+        window.setTimeout(finish, Math.max(0, (video.duration - video.currentTime) * 1000) + 600);
       } catch (err) { /* 静默降级 */ }
     },
     // 诊断用（不参与渲染逻辑）

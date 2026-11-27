@@ -117,6 +117,13 @@
     settings: readSpec('settings'),
     profile: readSpec('profile')
   };
+  // 2026-11-28：设置页给「自定义模型接口」腾出位置——分隔线与两个操作钮整体下移
+  (function shiftSettingsButtons() {
+    const DY = 2.6;
+    const move = ['divider_diamond', 'btn_restart_bg', 'icon_refresh', 'btn_home_bg', 'icon_home'];
+    for (const item of specs.settings.layers || []) if (move.indexOf(item.id) >= 0) item.topPct += DY;
+    for (const slot of specs.settings.textSlots || []) if (slot.id === 'btn_restart_label' || slot.id === 'btn_home_label') slot.topPct += DY;
+  })();
 
   // -------------------------------------------------------------------------
   // 通用小工具
@@ -257,7 +264,7 @@
     if (VIEWS.indexOf(name) < 0) throw new Error('未知视图：' + name);
     screen.dataset.view = name;
     if (name === 'home') refreshSaveState();   // 回主页时刷新继续按钮态
-    if (name === 'profile') refreshProfileState();   // 进个人信息页拉最新 /state
+    if (name === 'profile') { if (cardPreview) exitCardPreview(); refreshProfileState(); }   // 进个人信息页拉最新 /state
     if (name === 'game' && !howtoShown()) showHowTo();
   }
 
@@ -363,6 +370,7 @@
     const startBtn = canvasButton(startGroup, primary.frame, {
       pack: 'homepage', label: primary.titleSlot.defaultText, zIndex: 1
     });
+    startBtn.dataset.noCenter = '1';
     startBtn.addEventListener('click', () => setView('game'));
     layer(startGroup, 'homepage', primary.icon.asset, primary.icon, { zIndex: 2 });
     text(startGroup, primary.titleSlot, {
@@ -416,8 +424,15 @@
       return;
     }
     if (item.id === 'character_card') { openCharacterCard(); return; }
-    // 模组 / 回顾：标题为按钮名，正文单行占位（联调阶段接入真功能）
-    openDialog({ title: item.label, paragraphs: [PLACEHOLDER_LINE] });
+    if (item.id === 'module' || item.label === '模组') {
+      openDialog({ title: '模组', paragraphs: [
+        '《门缝》· 单人短模',
+        '深夜，你在一间陌生的老宅卧室中醒来。门缝透出走廊微弱的光，窗外是无尽的平原。',
+        '更多模组，敬请期待。'
+      ] });
+      return;
+    }
+    openDialog({ title: item.label, paragraphs: ['敬请期待。'] });
   }
 
   // -------------------------------------------------------------------------
@@ -731,6 +746,7 @@
   // §2 设置弹窗（settings overlay）：通用弹窗框 + spec 的 modalBounds 与各图层
   // -------------------------------------------------------------------------
   let settingsState = readSettings();
+  if (screen) screen.dataset.reduceHorror = settingsState.reduceHorror ? '1' : '0';
   const toggleNodes = {};   // settings key -> button
   const toggleStates = {};  // settings key -> spec states 映射
 
@@ -750,7 +766,15 @@
 
   function writeSettings() {
     lsSet(SETTINGS_KEY, JSON.stringify(settingsState));
+    applyReduceHorror();
   }
+
+  // 弱化恐怖：写到 #screen[data-reduce-horror]，恐怖演出（眨眼、之后的惊吓特效等）
+  // 读 window.tcoaiReduceHorror() 或 CSS 属性选择器自行减弱/跳过
+  function applyReduceHorror() {
+    screen.dataset.reduceHorror = settingsState && settingsState.reduceHorror ? '1' : '0';
+  }
+  window.tcoaiReduceHorror = () => !!(settingsState && settingsState.reduceHorror);
 
   // 设置弹窗 = 通用弹窗框的第一个使用者：标题「设置」，正文容器整画布，
   // 里面按 spec 的 modalBounds 逐层摆开关/分隔/操作钮（双页结构见 §5.1）。
@@ -857,7 +881,16 @@
         btn.addEventListener('click', () => { closeSettings(); setView('home'); });
         continue;
       }
-      // 其余图层（装饰/分隔线/图标）静态叠加；icon_help_q 本单未要求接线，按装饰保留
+      // 「弱化恐怖」旁的问号：说明这个开关做什么
+      if (item.id === 'icon_help_q') {
+        const btn = canvasButton(pageMain, item, { pack: 'settings', label: '弱化恐怖说明', zIndex: ZOFF + (item.zIndex || 0) });
+        btn.addEventListener('click', () => openDialog({ title: '弱化恐怖', paragraphs: [
+          '打开后，游戏会减弱恐怖表现：外框的眼睛不再随机眨动，之后加入的惊吓演出也会变得温和或直接跳过。',
+          '剧情、检定与结局不受影响。'
+        ] }));
+        continue;
+      }
+      // 其余图层（装饰/分隔线/图标）静态叠加
       const node = layer(pageMain, 'settings', item.asset, item, {
         shadow: !!item.shadow,
         zIndex: ZOFF + (item.zIndex || 0)
@@ -880,10 +913,10 @@
     const entry = make('button', 'pv-layer pv-btn pv-settings-entry');
     entry.type = 'button';
     entry.setAttribute('aria-label', '自定义模型接口');
-    entry.style.left = '26%';
-    entry.style.top = '60.4%';
-    entry.style.width = '46%';
-    entry.style.height = '4.4%';
+    entry.style.left = '24%';
+    entry.style.top = '61.6%';
+    entry.style.width = '52%';
+    entry.style.height = '4.2%';
     entry.style.zIndex = ZOFF + 5;
     entry.addEventListener('click', () => openSettingsPage('custom-api'));
     const entryLabel = make('span', 'pv-settings-entry-label');
@@ -1069,6 +1102,10 @@
   function openSettings() {
     settingsFrame.open();
     openSettingsPage('main');
+    requestAnimationFrame(() => {
+      const page = document.getElementById('pv-settings-page-main');
+      if (page && !page.dataset.centered) { page.dataset.centered = '1'; centerAllButtons(page); }
+    });
   }
 
   function closeSettings() {
@@ -1100,7 +1137,112 @@
     return (professionNames && professionNames[key]) || key || '';
   }
 
-  function openCharacterCard() {
+  // 当前调查员：主页角色卡与「开始游戏」用的是同一张卡（存在浏览器里，换一张才会变）
+  const CARD_KEY = 'tcoai-card';
+  function storedCard() {
+    try { const c = JSON.parse(lsGet(CARD_KEY) || 'null'); return c && typeof c === 'object' && c.name ? c : null; }
+    catch (error) { return null; }
+  }
+  function saveCard(card) { characterCard = card; lsSet(CARD_KEY, JSON.stringify(card)); }
+  async function loadProfessionNames() {
+    if (professionNames) return;
+    const res = await api('/character-card/professions');
+    if (res.ok && res.data && Array.isArray(res.data.professions)) {
+      professionNames = {};
+      res.data.professions.forEach((prof) => { professionNames[prof.key] = prof.name; });
+    }
+  }
+  // 随机一张并交给服务端校验（重算衍生值、净化文本），通过后存为当前卡
+  async function rollCard() {
+    const res = await api('/character-card/random');
+    if (!(res.ok && res.data && res.data.card)) return null;
+    const checked = await api('/character-card/validate', { method: 'POST', body: res.data.card });
+    const card = checked.ok && checked.data && checked.data.ok ? checked.data.normalized : res.data.card;
+    saveCard(card);
+    return card;
+  }
+  async function ensureCard() {
+    const card = characterCard || storedCard();
+    if (card) { characterCard = card; return card; }
+    return rollCard();
+  }
+
+  let cardPreview = null;   // 非空 = 个人信息页正在以「角色卡」模式展示这张卡
+
+  function cardToState(card) {
+    const d = card.derived || {};
+    return {
+      game_started: true,
+      map_data: null,
+      game_state: {
+        world_state: { clues_found: [] },
+        player: {
+          name: card.name, age: card.age, profession: card.profession,
+          profession_name: professionNameOf(card.profession),
+          san: d.san_current, san_max: 99, hp: d.hp_max, hp_max: d.hp_max,
+          mp: d.mp_max, mp_max: d.mp_max, luck: d.luck,
+          skills: card.skills || {}, inventory: card.inventory || [], background: card.background || {}
+        }
+      }
+    };
+  }
+
+  async function openCharacterCard() {
+    await loadProfessionNames();
+    const card = await ensureCard();
+    if (!card) { openDialog({ title: '角色卡', paragraphs: ['随机生成失败，请稍后再试。'] }); return; }
+    showCardPreview(card);
+  }
+
+  function showCardPreview(card) {
+    cardPreview = card;
+    profileState = cardToState(card);
+    profileView.classList.add('is-card-preview');
+    if (profileSlots.modalTitle) profileSlots.modalTitle.textContent = '角色卡';
+    screen.dataset.view = 'profile';   // 不走 setView：那条路会拉 /state 覆盖预览
+    activeTab = 'overview';
+    selectTab('overview');
+    renderProfileHeader();
+  }
+
+  function exitCardPreview() {
+    cardPreview = null;
+    profileState = null;
+    profileView.classList.remove('is-card-preview');
+    if (profileSlots.modalTitle) profileSlots.modalTitle.textContent = '个人信息';
+  }
+
+  // 角色卡模式下，线索区换成两个操作钮（与设置页同款羊皮按钮）
+  function renderCardActions(panelBox) {
+    const actions = [
+      { label: '换一张', run: async () => { const card = await rollCard(); if (card) showCardPreview(card); } },
+      { label: '用它开始游戏', run: () => { const card = cardPreview; exitCardPreview(); startWithCard(card); } }
+    ];
+    const hint = make('div', 'pv-card-hint-line');
+    hint.style.left = panelBox.leftPct + '%';
+    hint.style.top = (panelBox.topPct + 0.6) + '%';
+    hint.style.width = panelBox.widthPct + '%';
+    hint.textContent = '这是你这一局的调查员。不满意可以换一张。';
+    profileDynamic.append(hint);
+    const w = 31, h = w * (388 / 1049) * (9 / 16) * (16 / 9) * (1152 / 2048);   // 按钮素材 1049×388，等比
+    actions.forEach((action, i) => {
+      const btn = make('button', 'pv-layer pv-btn pv-shadow pv-card-action');
+      btn.type = 'button';
+      btn.style.left = (panelBox.leftPct + panelBox.widthPct / 2 + (i === 0 ? -w - 1.5 : 1.5)) + '%';
+      btn.style.top = (panelBox.topPct + 4.2) + '%';
+      btn.style.width = w + '%';
+      btn.style.height = h + '%';
+      btn.style.zIndex = 6;
+      btn.style.backgroundImage = 'url("' + assetUrl('settings', 'assets/frames/btn_action_blank.png') + '")';
+      const label = make('span', 'pv-card-action-label');
+      label.textContent = action.label;
+      btn.append(label);
+      btn.addEventListener('click', action.run);
+      profileDynamic.append(btn);
+    });
+  }
+
+  function openCharacterCardLegacy() {
     const frame = createModalFrame({
       className: 'pv-dialog pv-card-dialog',
       title: '角色卡',
@@ -1215,6 +1357,8 @@
         return;
       }
       characterCard = payload.normalized;
+      const W = window.__WIRING__;
+      if (W && typeof W.startGame === 'function') { W.startGame(false, characterCard); return; }
       api('/start', { method: 'POST', body: { module_index: 0, force_new: false, character_card: characterCard } })
         .then((startRes) => {
           if (startRes.status === 409) {   // 有可继续存档：确认后覆盖
@@ -1283,7 +1427,10 @@
         const btn = canvasButton(profileView, item, {
           pack: 'profile', label: '关闭个人信息', zIndex: item.zIndex, className: 'pv-shadow'
         });
-        btn.addEventListener('click', () => setView('game'));
+        btn.addEventListener('click', () => {
+          if (cardPreview) { exitCardPreview(); setView('home'); return; }
+          setView('game');
+        });
         continue;
       }
       layer(profileView, 'profile', item.asset, item, { zIndex: item.zIndex }).setAttribute('aria-hidden', 'true');
@@ -1315,14 +1462,29 @@
     // profile 文本一律由本文件管理（真实数据），杜绝错位覆写。
     const tabHost = make('div', 'pv-group');
     profileView.append(tabHost);
+    // 底图上五张页签纸片的实测上下沿（%，从 user_base_yellow.png 量出）。spec 的框按等距排，
+    // 越往下越偏离纸片（线索/信息偏上约 1%），这里按实测纸片重新居中光效、图标与文字。
+    const TAB_PAPER = { overview: [15.53, 21.92], skills: [24.37, 31.05], inventory: [32.76, 39.55],
+      clues: [41.55, 48.93], info: [50.78, 57.47] };
     for (const tab of spec.navigationTabs) {
-      const glow = layer(profileView, 'profile', tab.activeGlowOverlay.asset, tab.activeGlowOverlay, {
+      const paper = TAB_PAPER[tab.id];
+      let glowSpec = tab.activeGlowOverlay, iconSpec = tab.icon, labelSpec = tab.labelTextArea;
+      if (paper) {
+        const mid = (paper[0] + paper[1]) / 2;
+        const glowH = glowSpec.heightPct * (paper[1] - paper[0]) / tab.paperBounds.heightPct;
+        glowSpec = Object.assign({}, glowSpec, { topPct: mid - glowH / 2, heightPct: glowH });
+        const gap = 0.55;
+        const groupTop = mid - (iconSpec.heightPct + gap + labelSpec.heightPct) / 2;
+        iconSpec = Object.assign({}, iconSpec, { topPct: groupTop });
+        labelSpec = Object.assign({}, labelSpec, { topPct: groupTop + iconSpec.heightPct + gap });
+      }
+      const glow = layer(profileView, 'profile', glowSpec.asset, glowSpec, {
         zIndex: 3, className: 'pv-tab-glow'
       });
       glow.dataset.glowFor = tab.id;
       glow.setAttribute('aria-hidden', 'true');
-      layer(profileView, 'profile', tab.icon.asset, tab.icon, { zIndex: 4 }).setAttribute('aria-hidden', 'true');
-      text(tabHost, tab.labelTextArea, {
+      layer(profileView, 'profile', iconSpec.asset, iconSpec, { zIndex: 4 }).setAttribute('aria-hidden', 'true');
+      text(tabHost, labelSpec, {
         fontSizePx: 26, color: PROFILE_HEADER_COLOR, align: 'center', canvasWidth, zIndex: 5, value: tab.label
       });
       const btn = canvasButton(profileView, tab.hitArea, { label: tab.label, zIndex: 6 });
@@ -1337,6 +1499,7 @@
 
   // GET /state → profileState → 重涂头部与当前标签。失败保留现有内容（占位或旧值）
   function refreshProfileState() {
+    if (cardPreview) { renderProfileHeader(); renderProfileContent(); return Promise.resolve(); }
     return api('/state').then((res) => {
       if (res.ok && res.data && typeof res.data === 'object' && res.data.game_started) {
         profileState = res.data;
@@ -1421,13 +1584,56 @@
     const inner = make('div', 'pv-large-inner pv-scroll');
     box(inner, tpl.safeInnerContentArea);
     const lines = largeTabLines(activeTab);
+    const withIcons = (activeTab === 'skills' || activeTab === 'inventory') && lines.length && !/^（/.test(lines[0]);
+    if (withIcons) inner.classList.add('pv-icon-list');
     for (const line of lines.length ? lines : [PROFILE_LARGE_PLACEHOLDER]) {
       const p = make('p');
-      p.textContent = line;
+      if (withIcons) {
+        const name = activeTab === 'skills' ? line.replace(/\s+\d+$/, '') : line;
+        const img = make('img', 'pv-list-icon');
+        img.src = activeTab === 'skills' ? skillIconUrl(name) : itemIconUrl(name);
+        img.alt = '';
+        const label = make('span', 'pv-list-name');
+        label.textContent = name;
+        p.append(img, label);
+        if (activeTab === 'skills') {
+          const value = make('span', 'pv-list-value');
+          value.textContent = line.slice(name.length).trim();
+          p.append(value);
+        }
+      } else {
+        p.textContent = line;
+      }
       inner.append(p);
     }
     profileDynamic.append(inner);
   }
+
+  // 技能 / 持有物图标（2026-11-28 出图）：按名称关键字匹配，对不上的用通用图标
+  const SKILL_ICON_RULES = [
+    ['侦查', 'spot'], ['聆听', 'listen'], ['图书馆', 'library'], ['教育', 'education'],
+    ['心理学', 'psychology'], ['说服', 'persuade'], ['话术', 'fasttalk'], ['魅惑', 'charm'],
+    ['恐吓', 'intimidate'], ['潜行', 'stealth'], ['斗殴', 'brawl'], ['格斗', 'brawl'],
+    ['闪避', 'dodge'], ['驾驶', 'drive'], ['急救', 'firstaid'], ['医学', 'medicine'],
+    ['历史', 'history'], ['母语', 'language'], ['外语', 'language'], ['语言', 'language'],
+    ['法律', 'law'], ['操作', 'operate'], ['机械', 'operate'], ['攀爬', 'climb'],
+    ['跳跃', 'jump'], ['神秘学', 'occult'], ['克苏鲁', 'occult'], ['投掷', 'throw']
+  ];
+  const ITEM_ICON_RULES = [
+    ['皮面笔记本', 'notebook'], ['处方', 'prescription'], ['记事本', 'pocketbook'], ['笔记本', 'notebook'],
+    ['钢笔', 'pen'], ['怀表', 'watch'], ['口袋表', 'watch'], ['手表', 'watch'], ['手电', 'flashlight'],
+    ['驾驶证', 'license'], ['听诊器', 'stethoscope'], ['急救包', 'firstaid'], ['纱布', 'gauze'],
+    ['绷带', 'gauze'], ['相机', 'camera'], ['记者证', 'pressbadge'], ['眼镜', 'glasses'],
+    ['书', 'oldbook'], ['鉴定手套', 'cottongloves'], ['手套', 'workgloves'], ['棍', 'club'],
+    ['放大镜', 'magnifier'], ['刀', 'knife'], ['打火机', 'lighter'], ['火柴', 'lighter'], ['药', 'bottle']
+  ];
+  function iconFor(rules, name, prefix) {
+    const text = String(name || '');
+    const hit = rules.find(([key]) => text.includes(key));
+    return 'assets/' + (prefix === 'skill' ? 'skills/skill_' : 'items/item_') + (hit ? hit[1] : 'generic') + '.png';
+  }
+  function skillIconUrl(name) { return assetUrl('profile', iconFor(SKILL_ICON_RULES, name, 'skill')); }
+  function itemIconUrl(name) { return assetUrl('profile', iconFor(ITEM_ICON_RULES, name, 'item')); }
 
   // 大面板四标签的行数据（取自 profileState；空数组 → 调用方回落占位行）
   function largeTabLines(tab) {
@@ -1494,14 +1700,12 @@
         .filter(([, value]) => typeof value === 'number' && isFinite(value))
         .sort((a, b) => b[1] - a[1])
       : [];
-    // 持有物映射到包内 4 张示例物品图（无对应图的物品沿用原格默认图，只改名称）
-    const ITEM_ICONS = { '笔记本': 'item_notebook', '记事本': 'item_notebook', '怀表': 'item_watch',
-      '手电筒': 'item_flashlight', '药瓶': 'item_bottle' };
     const inventory = player && Array.isArray(player.inventory) ? player.inventory : [];
     const clues = state && state.world_state && Array.isArray(state.world_state.clues_found)
       ? state.world_state.clues_found.filter((item) => typeof item === 'string' && item) : [];
 
     for (const panel of spec.tabViews.overview.panels) {
+      if (cardPreview && panel.id === 'clues_preview') { renderCardActions(panel.panelFrame); continue; }
       panelLayer(profileDynamic, panel.panelFrame.asset, panel.panelFrame, { zIndex: panel.panelFrame.zIndex, canvas: spec.canvas });
       layer(profileDynamic, 'profile', panel.sectionRibbon.asset, panel.sectionRibbon, { zIndex: panel.sectionRibbon.zIndex });
       text(profileDynamic, panel.sectionTitleSlot, {
@@ -1533,11 +1737,11 @@
         if (slot.itemImage) {
           const name = inventory[slotIndex];
           if (!name) continue;   // 该格没有真实物品：留空格子，不放样例图
-          // 只有真实物品名与示例图对得上（笔记本/怀表/手电筒/药瓶）才贴图
-          const imageFile = ITEM_ICONS[name];
-          if (imageFile) {
-            const imageSpec = Object.assign({}, slot.itemImage, { asset: 'assets/items/' + imageFile + '.png' });
+          // 每件物品都有图：按名称匹配专属图标，对不上的用通用皮袋图标
+          {
+            const imageSpec = Object.assign({}, slot.itemImage, { asset: iconFor(ITEM_ICON_RULES, name, 'item') });
             const image = layer(profileDynamic, 'profile', imageSpec.asset, imageSpec, { zIndex: imageSpec.zIndex });
+            image.classList.add('pv-item-image');
             image.setAttribute('role', 'img');
             image.setAttribute('aria-label', name);
             image.title = name;
@@ -1553,11 +1757,15 @@
             .setAttribute('aria-hidden', 'true');
         }
         if (skill && slot.slotFrame) {
-          // 整格排版：技能名在上、数值在下
+          // 整格排版：图标在上，技能名与数值在下，整体在格内居中
           const node = cell(slot.slotFrame, skill[0], String(skill[1]));
+          node.classList.add('pv-skill-cell');
+          const img = make('img', 'pv-skill-icon');
+          img.src = skillIconUrl(skill[0]);
+          img.alt = '';
           const nameEl = make('span', 'pv-cell-label');
           nameEl.textContent = skill[0];
-          node.prepend(nameEl);
+          node.prepend(img, nameEl);
           profileDynamic.append(node);
         } else if (slot.textArea) {
           profileDynamic.append(cell(slot.textArea, slot.label, PROFILE_VALUE_PLACEHOLDER));
@@ -1675,10 +1883,89 @@
   refreshSaveState();          // 立即按存档情况点亮/灰置继续按钮
   scheduleSavePolling();
 
+  // -------------------------------------------------------------------------
+  // 按钮联动（2026-11-28）：按钮底图、图标、文字是三个独立图层，以前只有底图在动。
+  // 这里把「中心落在按钮框内」的同级图层认作按钮内容，悬停/按下时一起位移、缩放，
+  // 缩放中心统一取按钮中心；并把「图标 + 文字」作为一个整体在按钮里水平居中。
+  // -------------------------------------------------------------------------
+  const btnContent = new WeakMap();
+  function pctBox(el) {
+    const st = el.style;
+    const v = (x) => (String(x).endsWith('%') ? parseFloat(x) : NaN);
+    const b = { l: v(st.left), t: v(st.top), w: v(st.width), h: v(st.height) };
+    return [b.l, b.t, b.w, b.h].every(isFinite) ? b : null;
+  }
+  function contentOf(btn) {
+    if (btnContent.has(btn)) return btnContent.get(btn);
+    const box = pctBox(btn), list = [];
+    if (btn.dataset.tab) { btnContent.set(btn, list); return list; }   // 页签纸片画在底图上，不跟动
+    const parent = btn.parentElement;
+    if (box && parent) {
+      const scope = parent.classList.contains('pv-group') && parent !== profileDynamic ? parent : parent;
+      for (const el of scope.children) {
+        if (el === btn || el.classList.contains('pv-btn') || !(el.classList.contains('pv-layer') || el.classList.contains('pv-text'))) continue;
+        const b = pctBox(el);
+        if (!b) continue;
+        const cx = b.l + b.w / 2, cy = b.t + b.h / 2;
+        if (cx > box.l && cx < box.l + box.w && cy > box.t && cy < box.t + box.h && b.w * b.h < box.w * box.h) {
+          el.style.transformOrigin = ((box.l + box.w / 2 - b.l) / b.w * 100) + '% ' + ((box.t + box.h / 2 - b.t) / b.h * 100) + '%';
+          el.classList.add('pv-btn-content');
+          list.push(el);
+        }
+      }
+    }
+    btnContent.set(btn, list);
+    return list;
+  }
+  function setBtnState(btn, cls, on) {
+    if (on && btn.disabled) return;
+    btn.classList.toggle(cls, on);
+    contentOf(btn).forEach((el) => el.classList.toggle(cls, on));
+  }
+  screen.addEventListener('pointerover', (e) => { const b = e.target.closest && e.target.closest('.pv-btn'); if (b) setBtnState(b, 'is-hover', true); });
+  screen.addEventListener('pointerout', (e) => {
+    const b = e.target.closest && e.target.closest('.pv-btn');
+    if (b && !b.contains(e.relatedTarget)) { setBtnState(b, 'is-hover', false); setBtnState(b, 'is-press', false); }
+  });
+  screen.addEventListener('pointerdown', (e) => { const b = e.target.closest && e.target.closest('.pv-btn'); if (b) setBtnState(b, 'is-press', true); });
+  ['pointerup', 'pointercancel'].forEach((type) => screen.addEventListener(type, () => {
+    screen.querySelectorAll('.is-press').forEach((el) => el.classList.remove('is-press'));
+  }));
+
+  // 图标 + 文字整体居中：量出文字真实宽度，与图标并排后放到按钮正中
+  function centerButtonContent(btn) {
+    if (btn.dataset.noCenter) return;
+    const items = contentOf(btn);
+    const icon = items.find((el) => el.classList.contains('pv-layer'));
+    const label = items.find((el) => el.classList.contains('pv-text'));
+    if (!icon || !label || items.length !== 2) return;
+    const host = btn.parentElement.getBoundingClientRect();
+    if (!host.width) return;
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const textW = range.getBoundingClientRect().width / host.width * 100;
+    if (!textW) return;
+    const box = pctBox(btn), ib = pctBox(icon);
+    const gap = ib.w * 0.25;
+    const total = ib.w + gap + textW;
+    const start = box.l + (box.w - total) / 2;
+    icon.style.left = start + '%';
+    label.style.left = (start + ib.w + gap) + '%';
+    label.style.width = (textW + 1) + '%';
+    label.style.textAlign = 'left';
+    label.style.justifyContent = 'flex-start';
+    btnContent.delete(btn);   // 位置变了，重算缩放中心
+  }
+  function centerAllButtons(root) {
+    (root || screen).querySelectorAll('.pv-btn').forEach(centerButtonContent);
+  }
+  const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+  fontsReady.then(() => requestAnimationFrame(() => centerAllButtons(homeView)));
+
   // 供联调/自检复用（不参与渲染逻辑）
   window.__PAGES__ = {
     setView, openSettings, closeSettings, openDialog, closeDialog, settingsState,
-    refreshSaveState, openCharacterCard, refreshProfileState, buildOAuthRow
+    refreshSaveState, openCharacterCard, refreshProfileState, buildOAuthRow, ensureCard
   };
   // 供结局弹窗等外部入口直接打开「自定义模型接口」设置（追加任务 A）
   window.tcoaiOpenCustomApi = () => { openSettings(); openSettingsPage('custom-api'); };
