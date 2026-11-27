@@ -98,7 +98,9 @@
     const npcs = ws.npcs || {};
     const active = Object.keys(npcs).filter((n) => npcs[n] && npcs[n].chase_state && npcs[n].chase_state.active);
     const flags = ws.flags || {};
-    const warned = Object.keys(flags).filter((f) => /warning_shown$/.test(f) && flags[f]);
+    // 只认「危险实体」造成的标记：引擎把被惊动 / 激活的实体所在地点放进 danger_locations。
+    // （以前按 *_warning_shown 旗标判断，后门的「迷失平原」警告也会误触发管家演出）
+    const warned = Array.isArray(mapData && mapData.danger_locations) ? mapData.danger_locations.slice() : [];
     return {
       doorOpen: !!flags.door_unlocked,
       knocked: !!flags.guest_bedroom_first_knock_shown,
@@ -208,6 +210,7 @@
   // bursts：连闪几轮；每轮 6 次乱码替换（原项目参数），轮与轮之间停一下。
   // 返回 Promise：全部 burst 结束时 resolve，流式正文要等它再继续。
   function glitchSpan(span, bursts) {
+    if (window.Sfx) window.Sfx.play('glitch', { volume: 0.45 });
     if (!span) return Promise.resolve();
     const original = span.dataset.text || span.textContent;
     span.dataset.text = original;
@@ -307,7 +310,7 @@
         : (prev === 'paragraph' && eff.type === 'paragraph' ? 500 : 800);
       await sleep(wait);
       if (eff.type === 'paragraph') await appendParagraph(eff.content, 'host');
-      else if (eff.type === 'system_echo') { await appendParagraph(eff.content, 'system-echo'); shake(0.35, 260); buzz([25]); }
+      else if (eff.type === 'system_echo') { await appendParagraph(eff.content, 'system-echo'); if (window.Sfx) window.Sfx.play('whisper', { volume: 0.6 }); shake(0.35, 260); buzz([25]); }
       else if (eff.type === 'inject_input') await injectInput(eff.content);
       prev = eff.type;
     }
@@ -317,14 +320,22 @@
   // 危险实体首次被惊动时记下的「待糊脸」目标；由 glitchBeat 或 finishTurn 消费
   let pendingThreat = null;
 
+  // 这一回合是否「首次惊动 / 激活」了一个有糊脸大图的危险实体；是则返回它的房间
+  function threatRoom(prev, next) {
+    const newlyDanger = next.warned.filter((r) => prev.warned.indexOf(r) < 0);
+    const newlyActive = next.active.filter((n) => prev.active.indexOf(n) < 0);
+    const hit = newlyDanger.find((r) => FLASH_ART[r]);
+    if (hit) return hit;
+    if (newlyActive.length) return Object.keys(FLASH_ART).find((r) => next.warned.indexOf(r) >= 0 || r === next.loc || r === prev.loc) || null;
+    return null;
+  }
+
   // 第一拍：叙述开始流式之前调用。只把背景切到静止的客厅（弱化恐怖用温和版），
   // 不再定时糊脸——糊脸时机由正文里红字实际打到的时刻决定。
   function prepareTurn(prev, next) {
     if (!prev || !next) return;
-    const newlyActive = next.active.filter((n) => prev.active.indexOf(n) < 0);
-    const newlyWarned = next.warned.filter((f) => prev.warned.indexOf(f) < 0);
-    if (!newlyActive.length && !newlyWarned.length) return;
-    const room = Object.keys(FLASH_ART).find((r) => r === next.loc || r === prev.loc) || 'living_room';
+    const room = threatRoom(prev, next);
+    if (!room) return;
     pendingThreat = { room, loc: next.loc };
     sceneOverride = { loc: next.loc, key: soften(room) };
     showScene(soften(room));
@@ -337,6 +348,7 @@
     if (threat && !reduced()) {
       pendingThreat = null;
       flashArt(FLASH_ART[threat.room], FLASH_MS, text);
+      if (window.Sfx) window.Sfx.play('sting_threat', { volume: 0.9 });
       shake(1.6, 1300);
       pulse('blood', 3200);
       buzz([90, 60, 220, 80, 420]);
@@ -370,15 +382,14 @@
   // 若整段叙述没有红字承接糊脸，在这里补一次（不带红字文本）。
   async function finishTurn(prev, next) {
     if (!prev || !next) return;
-    const newlyActive = next.active.filter((n) => prev.active.indexOf(n) < 0);
-    const newlyWarned = next.warned.filter((f) => prev.warned.indexOf(f) < 0);
-    if (!newlyActive.length && !newlyWarned.length) {
+    if (!threatRoom(prev, next)) {
       const sanLoss = prev.san !== null && next.san !== null ? prev.san - next.san : 0;
       const hpLoss = prev.hp !== null && next.hp !== null ? prev.hp - next.hp : 0;
       if (sanLoss > 0) {
         shake(0.45 + Math.min(sanLoss, 8) * 0.12, 520 + sanLoss * 40);
         pulse('void', 1400 + sanLoss * 80);
         buzz([40, 50, 90]);
+        if (window.Sfx) window.Sfx.play('heartbeat', { volume: 0.8 });
         if (sanLoss >= 5) setTimeout(blink, 300);
       }
       if (hpLoss > 0) {
@@ -411,6 +422,7 @@
       sceneOverride = { loc: next.loc, key: 'guest_bedroom_closed' };
       showScene('guest_bedroom_closed');
       buzz([25, 60, 25]);   // 敲门的手感
+      if (window.Sfx) window.Sfx.play('knock');
     }
   }
 

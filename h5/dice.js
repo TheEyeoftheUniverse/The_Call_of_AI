@@ -69,6 +69,7 @@
     // 翻滚：数字快速乱跳，逐渐放慢，最后定格在真实骰点
     root.dataset.phase = 'rolling';
     vibrate([20, 30, 20, 30, 20]);
+    if (window.Sfx) window.Sfx.play('dice_roll');
     const num = $('.dice-number');
     const steps = reduced() ? 10 : 18;
     for (let i = 0; i < steps; i++) {
@@ -76,6 +77,7 @@
       await wait(40 + i * i * 0.6);
     }
     num.textContent = String(r.roll);
+    if (window.Sfx) window.Sfx.play('dice_land');
     const v = verdict(r);
     root.dataset.phase = 'result';
     root.dataset.tone = v.tone;

@@ -6,6 +6,7 @@
 <title>庄园 · 探索（本地演示）</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="tutorial.css">
 <style>
 /* 开场加载盖：关键素材齐备前盖住整页，避免逐个素材弹入（主开发者 2026-11-23 报的问题）。
    素材就绪后整页淡入。盖子用主页原画（标题已烘焙在内），不是外加的加载图。 */
@@ -41,10 +42,12 @@
 <!-- 联调一期接线：anim.js（WebGL 等待/眨眼播放器）先于 wiring.js（接口接线）加载。
      两者都在 pages.js 之后：wiring.js 要复用 pages.js 的 setView / openDialog。
      接口不可达时两者都静默降级，页面回落到上面的样例演示。 -->
+<script src="sfx.js"></script>
 <script src="anim.js"></script>
 <script src="horror.js"></script>
 <script src="dice.js"></script>
 <script src="wiring.js"></script>
+<script src="tutorial.js"></script>
 <script>
 // 开场加载门（2026-11-28 重写）：主页要用到的图片全部「下载 + 解码」完成、正文字体就绪后，
 // 才揭开加载盖，整页一次出现——不会再看到大图从上往下一截截刷出来。

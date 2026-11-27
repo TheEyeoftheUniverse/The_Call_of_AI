@@ -33,9 +33,9 @@
   ];
   // TODO(定稿)：玩法说明三段文案（面向没玩过 CoC 跑团的评委/玩家）
   const HOWTO_PARAGRAPHS = [
-    '这是一个由 AI 主持的文字跑团游戏。',
-    '在输入框写下你想做的事并发送，主持人会推进剧情。',
-    '行动有成功率，理智与生命会随剧情变化，小心行事。'
+    '主持人由 AI 担任。点地图节点移动，在输入框里写下任何想做的事。',
+    '关键时刻要掷骰，成败由骰子决定；理智与生命会随剧情消耗。',
+    '免费试玩：每人每天 1 局，每局 10 轮。登录魔搭或接入自己的模型接口则不限。'
   ];
   // TODO(定稿)：重置二次确认文案
   const RESTART_PARAGRAPHS = [
@@ -262,6 +262,7 @@
   const VIEWS = ['home', 'game', 'profile'];
   function setView(name) {
     if (VIEWS.indexOf(name) < 0) throw new Error('未知视图：' + name);
+    if (window.Sfx) { if (name === 'game') window.Sfx.loop('ambience_house', { volume: 0.3, fadeIn: 3000 }); else if (name === 'home') window.Sfx.stop('ambience_house', 1500); }
     screen.dataset.view = name;
     if (name === 'home') { refreshSaveState(); if (typeof playHomeEntrance === 'function') playHomeEntrance(); }   // 回主页时刷新继续按钮态
     if (name === 'profile') { if (cardPreview) exitCardPreview(); refreshProfileState(); }   // 进个人信息页拉最新 /state
@@ -420,7 +421,15 @@
     if (item.id === 'settings') { openSettings(); return; }
     if (item.id === 'credits') {
       // TODO(定稿)：制作人员名单 + 开源许可 / AI 使用披露
-      openDialog({ title: item.label, paragraphs: CREDITS_PARAGRAPHS, className: 'pv-credits' });
+      const node = openDialog({ title: item.label, paragraphs: CREDITS_PARAGRAPHS, className: 'pv-credits' });
+      // 字号自适应：铺满正文区、不出现滚动
+      requestAnimationFrame(() => {
+        const body = node && node.querySelector('.pv-dialog-body');
+        if (!body) return;
+        let size = 3.8;
+        body.style.setProperty('--cr', size + 'cqw');
+        while (body.scrollHeight > body.clientHeight + 1 && size > 1.8) { size -= 0.1; body.style.setProperty('--cr', size.toFixed(2) + 'cqw'); }
+      });
       return;
     }
     if (item.id === 'character_card') { openCharacterCard(); return; }
@@ -673,10 +682,22 @@
     if (actions.length) {
       const leftSlot = settingsLayer('btn_restart_bg');
       const rightSlot = settingsLayer('btn_home_bg');
-      const slots = actions.length === 1
-        ? [Object.assign({}, leftSlot, { leftPct: Math.round((100 - leftSlot.widthPct) / 2 * 1000) / 1000 })]
-        : [leftSlot, rightSlot];
-      actions.slice(0, 2).forEach((action, index) => {
+      let slots;
+      if (actions.length === 1) {
+        slots = [Object.assign({}, leftSlot, { leftPct: Math.round((100 - leftSlot.widthPct) / 2 * 1000) / 1000 })];
+      } else if (actions.length === 2) {
+        slots = [leftSlot, rightSlot];
+      } else {
+        // 三个按钮：第一个居中在上，后两个并排在下（按钮等比缩小一点）
+        const k = 0.86, w = leftSlot.widthPct * k, h = leftSlot.heightPct * k;
+        const top2 = leftSlot.topPct + 1.2, top1 = top2 - h - 0.8;
+        slots = [
+          Object.assign({}, leftSlot, { leftPct: (100 - w) / 2, topPct: top1, widthPct: w, heightPct: h }),
+          Object.assign({}, leftSlot, { leftPct: 50 - w - 1, topPct: top2, widthPct: w, heightPct: h }),
+          Object.assign({}, rightSlot, { leftPct: 51, topPct: top2, widthPct: w, heightPct: h })
+        ];
+      }
+      actions.slice(0, 3).forEach((action, index) => {
         const slot = slots[index] || slots[slots.length - 1];
         const btn = make('button', 'pv-layer pv-btn pv-dialog-btn pv-shadow');
         btn.type = 'button';
@@ -706,6 +727,7 @@
 
   function openDialog(config) {
     if (activeDialog) closeDialog();
+    if (window.Sfx) window.Sfx.play('ui_page', { volume: 0.5 });
     const frame = createModalFrame({
       className: 'pv-dialog' + (config.className ? ' ' + config.className : ''),
       title: config.title,
@@ -722,9 +744,17 @@
       frame.body.append(p);
     }
     frame.body.classList.add('pv-dialog-body', 'pv-scroll');
+    if ((config.actions || []).length >= 3) frame.body.style.height = 'calc(' + frame.body.style.height + ' - 6%)';
     modalLayer.append(frame.node);
     activeDialog = frame;
     frame.open();
+    // 正文放不下就缩小字号，不出现滚动条
+    requestAnimationFrame(() => {
+      const body = frame.body;
+      let fs = parseFloat(getComputedStyle(body).fontSize) || 14;
+      const min = fs * 0.62;
+      while (body.scrollHeight > body.clientHeight + 1 && fs > min) { fs -= 0.5; body.style.fontSize = fs + 'px'; }
+    });
     return frame.node;
   }
 
@@ -767,6 +797,7 @@
   function applyReduceHorror() {
     screen.dataset.reduceHorror = settingsState && settingsState.reduceHorror ? '1' : '0';
     window.dispatchEvent(new Event('tcoai:reduce-horror'));
+    window.dispatchEvent(new Event('tcoai:settings'));
   }
   window.tcoaiReduceHorror = () => !!(settingsState && settingsState.reduceHorror);
 
@@ -2015,13 +2046,19 @@
   function addMoreButton(panel) {
     const target = panel.id === 'main_skills' ? 'skills'
       : panel.id === 'inventory_preview' ? 'inventory' : 'clues';
-    const btn = canvasButton(profileDynamic, panel.moreButtonArea, {
-      label: '更多' + tabLabelOf(target), zIndex: 4
+    // 点击区放大：覆盖「更多 + 箭头」并向四周外扩（原框只有 1.8% 高，手机上很难点中）
+    const m = panel.moreButtonArea, ar = panel.moreArrowIcon;
+    const hit = { leftPct: m.leftPct - 2.5, topPct: m.topPct - 1.2,
+      widthPct: (ar.leftPct + ar.widthPct) - m.leftPct + 4.5, heightPct: m.heightPct + 2.6 };
+    const btn = canvasButton(profileDynamic, hit, {
+      label: '更多' + tabLabelOf(target), zIndex: 6
     });
+    btn.classList.add('pv-more-hit');
     btn.addEventListener('click', () => selectTab(target));
     const label = make('span', 'pv-more-label');
     label.textContent = panel.moreButtonArea.defaultText;
-    btn.append(label);
+    label.style.display = 'none';
+    text(profileDynamic, m, { value: m.defaultText, fontSizePx: 22, color: '#D8BE94', zIndex: 5 });
     layer(profileDynamic, 'profile', panel.moreArrowIcon.asset, panel.moreArrowIcon, {
       zIndex: panel.moreArrowIcon.zIndex
     }).setAttribute('aria-hidden', 'true');
@@ -2059,13 +2096,14 @@
     return lsGet(HOWTO_KEY) === '1';
   }
 
+  // 首次进入：先一张简短的玩法与次数说明，关掉后进入暗幕高亮引导（tutorial.js）
   function showHowTo() {
     if (activeDialog) return;
-    // TODO(定稿)：玩法说明三段文案（见 HOWTO_PARAGRAPHS）
+    lsSet(HOWTO_KEY, '1');
     openDialog({
       title: '玩法说明',
       paragraphs: HOWTO_PARAGRAPHS,
-      onClose: () => lsSet(HOWTO_KEY, '1') // 看过后记下，不再自动弹
+      onClose: () => { setTimeout(() => { if (window.Tutorial) window.Tutorial.start(); }, 250); }
     });
   }
 
@@ -2125,6 +2163,11 @@
   function setBtnState(btn, cls, on) {
     if (on && (btn.disabled || btn.classList.contains('unreachable') || btn.getAttribute('aria-disabled') === 'true' && !btn.classList.contains('pv-btn'))) return;
     const target = feedbackTarget(btn);
+    if (!target.classList.contains('fx-btn')) {
+      // 墨迹沿按钮自己的形状洇开：用按钮底图当遮罩（开始游戏这类宽按钮不再出现方块）
+      const bg = getComputedStyle(target).backgroundImage;
+      if (bg && bg !== 'none') target.style.setProperty('--fx-mask', bg.split(/,\s*(?=url\()/)[0]);
+    }
     target.classList.add('fx-btn');
     target.classList.toggle(cls, on);
     if (btn.classList.contains('pv-btn')) contentOf(btn).forEach((el) => el.classList.toggle(cls, on));
@@ -2135,7 +2178,12 @@
     const b = closestBtn(e.target);
     if (b && !b.contains(e.relatedTarget)) { setBtnState(b, 'is-hover', false); setBtnState(b, 'is-press', false); }
   });
-  screen.addEventListener('pointerdown', (e) => { const b = closestBtn(e.target); if (b) setBtnState(b, 'is-press', true); });
+  screen.addEventListener('pointerdown', (e) => {
+    const b = closestBtn(e.target);
+    if (!b) return;
+    setBtnState(b, 'is-press', true);
+    if (!b.disabled && window.Sfx) window.Sfx.play('ui_tap', { volume: 0.55 });
+  });
   ['pointerup', 'pointercancel'].forEach((type) => screen.addEventListener(type, () => {
     screen.querySelectorAll('.is-press').forEach((el) => el.classList.remove('is-press'));
     if (type === 'pointerup') screen.querySelectorAll('.is-hover').forEach((el) => {

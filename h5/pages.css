@@ -594,7 +594,7 @@
 .pv-module-x { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; font-size: 3.4cqw; color: #2b1d12; }
 .pv-module-arrow { display: flex; align-items: center; justify-content: center; font-size: 9cqw; color: #3b2818; text-shadow: 0 1px 0 rgba(255,236,196,.4); }
 .pv-module-arrow:disabled { opacity: .3; filter: none; }
-.pv-module-desc { position: absolute; font-size: 2.9cqw; line-height: 1.75; letter-spacing: .05em; color: #e6d3ac; text-shadow: 0 1px 2px rgba(0,0,0,.7); font-family: 'Zhuque Fangsong','Noto Serif SC',serif; overflow: auto; }
+.pv-module-desc { position: absolute; font-size: 2.9cqw; line-height: 1.75; letter-spacing: .05em; color: #e6d3ac; text-shadow: 0 1px 2px rgba(0,0,0,.7); font-family: 'Noto Serif SC',serif; overflow: auto; }
 .pv-module-art { box-shadow: inset 0 0 2.5cqw rgba(0,0,0,.75); rotate: -1.2deg; }
 .pv-credits .pv-dialog-body p { text-align: center; margin: 0 0 .35em; font-size: 2.6cqw; line-height: 1.6; }
 .pv-credits .pv-dialog-body p:nth-child(odd) { margin-top: .5em; font-size: 2.3cqw; letter-spacing: .3em; color: #6b4a2b; }
@@ -641,3 +641,61 @@
   radial-gradient(ellipse 90% 75% at 50% 40%, transparent 0%, rgba(14,9,5,.08) 60%, rgba(14,9,5,.45) 100%),
   linear-gradient(to bottom, rgba(14,9,5,0) 0%, rgba(14,9,5,.16) 40%, rgba(14,9,5,.3) 100%); }
 #screen[data-reduce-horror="1"] .scene-layer.is-on { opacity: .85; }
+
+/* 内容区背景：比上一版暗一点，让文字更「前置」 */
+#screen .scene-layer.is-on { opacity: .82; }
+#screen .scene-layer { filter: sepia(.15) contrast(1.05) brightness(.98); }
+#screen .scene-shade { background:
+  radial-gradient(ellipse 85% 70% at 50% 40%, rgba(14,9,5,.12) 0%, rgba(14,9,5,.3) 60%, rgba(14,9,5,.6) 100%),
+  linear-gradient(to bottom, rgba(14,9,5,.1) 0%, rgba(14,9,5,.32) 40%, rgba(14,9,5,.45) 100%); }
+
+/* ── 按钮按下（第三版）：沿按钮形状洇开的暗红墨迹，更大、更狠 ── */
+.pv-btn::after, .header-icon::after, .fx-btn::after {
+  content: ''; position: absolute; inset: -4%; pointer-events: none; border-radius: 0;
+  background: radial-gradient(ellipse closest-side at 50% 50%, rgba(120,8,4,.95) 0%, rgba(90,4,2,.7) 45%, rgba(60,0,0,.25) 80%, transparent 100%);
+  -webkit-mask: var(--fx-mask, radial-gradient(ellipse closest-side, #000 70%, transparent)) center / 100% 100% no-repeat;
+          mask: var(--fx-mask, radial-gradient(ellipse closest-side, #000 70%, transparent)) center / 100% 100% no-repeat;
+  mix-blend-mode: multiply; opacity: 0; scale: .15; transition: opacity 520ms ease, scale 620ms cubic-bezier(.2,.8,.3,1);
+}
+.fx-btn.is-press::after, .pv-btn.is-press::after { opacity: 1; scale: 1.08; transition-duration: 140ms, 220ms; }
+.fx-btn.is-press { scale: .9 !important; filter: brightness(.75) sepia(.5) saturate(1.6) drop-shadow(0 0 2.6cqw rgba(170,16,8,.85)) !important; }
+.pv-btn-content.is-press { scale: .9; }
+.pv-toggle::after { display: none; }
+#map-inner .node::after { display: none; }
+
+/* ── 主页入场（第二版）：按钮像被烛火从中间烧出来，内容随后浮现 ── */
+@keyframes fx-burn {
+  0%   { opacity: 0; clip-path: inset(0 50% 0 50%); filter: brightness(2.4) sepia(1) saturate(2) blur(.4cqw); }
+  35%  { opacity: 1; clip-path: inset(0 0 0 0);     filter: brightness(1.7) sepia(.6) drop-shadow(0 0 2.5cqw rgba(255,170,80,.8)); }
+  60%  { filter: brightness(.85); }
+  78%  { filter: brightness(1.15) drop-shadow(0 0 1.2cqw rgba(255,170,80,.4)); }
+  100% { opacity: 1; clip-path: inset(0 0 0 0);     filter: none; }
+}
+@keyframes fx-rise { 0% { opacity: 0; translate: 0 1.2cqw; filter: blur(.5cqw); } 100% { opacity: 1; translate: 0 0; filter: none; } }
+#view-home > .pv-group.fx-enter { animation: none !important; }
+#view-home > .pv-group.fx-enter > .pv-btn { animation: fx-burn 1000ms cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(var(--fx-i, 0) * 130ms + 120ms); }
+#view-home > .pv-group.fx-enter > :not(.pv-btn) { animation: fx-rise 600ms ease-out both; animation-delay: calc(var(--fx-i, 0) * 130ms + 520ms); }
+#view-home > .pv-group.is-disabled.fx-enter { opacity: .42; }
+
+/* 「更多」：放大的透明点击区 */
+.pv-more-hit { background: none !important; }
+/* 制作人员：正文区用满分隔线之间的空间，字号自适应，不出现滚动条 */
+.pv-credits .pv-dialog-body { left: 17% !important; width: 66% !important; top: 40.5% !important; height: 25.5% !important;
+  overflow: hidden !important; display: flex; flex-direction: column; justify-content: center; }
+.pv-credits .pv-dialog-body p { font-size: var(--cr, 3cqw) !important; line-height: 1.45; margin: 0 0 .25em; }
+.pv-credits .pv-dialog-body p:nth-child(odd) { font-size: calc(var(--cr, 3cqw) * .82) !important; margin-top: .45em; }
+/* 全局不显示滚动条（仍可滑动） */
+#screen *, #screen { scrollbar-width: none; }
+#screen *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* 按下墨迹（第四版）：遮罩=按钮形状；墨迹是从中心长大的椭圆，越按越大 */
+.pv-btn::after, .header-icon::after, .fx-btn::after {
+  inset: 0; scale: 1 !important; opacity: 0;
+  background: radial-gradient(ellipse closest-side, rgba(125,6,3,.95) 0%, rgba(95,4,2,.8) 50%, rgba(60,0,0,.35) 80%, transparent 100%) center / 0% 0% no-repeat;
+  -webkit-mask-size: contain; mask-size: contain;
+  transition: opacity 600ms ease, background-size 700ms cubic-bezier(.2,.8,.3,1);
+}
+.fx-btn.is-press::after, .pv-btn.is-press::after { opacity: 1; background-size: 135% 260%; transition-duration: 120ms, 360ms; }
+.fx-btn.is-press { filter: brightness(.8) sepia(.4) saturate(1.5) drop-shadow(0 0 1.6cqw rgba(170,16,8,.7)) !important; }
+.pv-credits .pv-dialog-body { left: 21% !important; width: 58% !important; }
+.pv-dialog-body { overflow: hidden !important; }
+.pv-dialog-body { padding-left: 3.2cqw !important; padding-right: 3.2cqw !important; box-sizing: border-box; }

@@ -88,13 +88,12 @@
   }
 
   // 试玩结束 / 额度用尽时的出路：打开「自定义模型接口」页（可填自己的接口，也可登录魔搭）
+  // 次数用完 / 试玩结束时的两个快捷入口：登录魔搭（用自己的魔粒）、自定义模型接口
   function ownQuotaActions() {
-    return [{
-      label: '用自己的额度玩',
-      onSelect: () => {
-        if (typeof window.tcoaiOpenCustomApi === 'function') window.tcoaiOpenCustomApi();
-      }
-    }];
+    return [
+      { label: '登录魔搭', onSelect: () => { try { window.open('/login', '_blank', 'noopener'); } catch (e) { location.href = '/login'; } } },
+      { label: '自定义接口', onSelect: () => { if (typeof window.tcoaiOpenCustomApi === 'function') window.tcoaiOpenCustomApi(); } }
+    ];
   }
 
   function setGameOver(over) {

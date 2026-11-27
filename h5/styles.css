@@ -43,8 +43,8 @@ body{align-items:center;justify-content:center}
 
 /* ── 2026-11-28 UI 优化 ─────────────────────────────────────────── */
 /* 字体：内置思源宋体子集（GB2312 6763 字，OFL 许可，见 assets/fonts/OFL.txt），安卓无宋体时也一致 */
-@font-face{font-family:'Noto Serif SC';src:url("assets/fonts/NotoSerifSC-500.woff2") format("woff2");font-weight:100 600;font-display:swap}
-@font-face{font-family:'Noto Serif SC';src:url("assets/fonts/NotoSerifSC-700.woff2") format("woff2");font-weight:601 900;font-display:swap}
+@font-face{font-family:'Noto Serif SC';src:url("assets/fonts/NotoSerifSC-600.woff2") format("woff2");font-weight:100 650;font-display:block}
+@font-face{font-family:'Noto Serif SC';src:url("assets/fonts/NotoSerifSC-900.woff2") format("woff2");font-weight:651 1000;font-display:block}
 body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 
 /* 正文：烛光下的旧纸墨色，阴影只做压暗不发光 */
@@ -122,13 +122,12 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 .input.fx-possessed{color:#d0645a;text-shadow:0 0 .6cqw rgba(208,100,90,.6)}
 
 /* 正文：霞鹜文楷（OFL，调查员手稿感），白字 + 黑色描边阴影，字号加大、行距放宽 */
-@font-face{font-family:'LXGW WenKai';src:url("assets/fonts/LXGWWenKai-Medium.woff2") format("woff2");font-weight:400 700;font-display:swap}
-#story-copy.prose{font-family:'LXGW WenKai','Noto Serif SC','Songti SC',serif;font-size:3.95cqw;line-height:1.82;letter-spacing:.045em;color:#fbf6ec;
+#story-copy.prose{font-family:'Noto Serif SC','Songti SC',serif;font-size:3.95cqw;line-height:1.82;letter-spacing:.045em;color:#fbf6ec;
   text-shadow:0 0 .25cqw #000,0 0 .25cqw #000,0 .15cqw .35cqw #000,0 0 1.4cqw rgba(0,0,0,.85);
   padding:1.4cqw 3cqw 4cqw 2cqw}
 #story-copy.prose p{margin:0 0 1.15em;text-align:justify}
-#story-copy.prose p.player{font-family:'LXGW WenKai','Noto Serif SC',serif;font-size:3.7cqw;color:#f3d79b;font-weight:700;margin-left:16%}
-.pv-module-desc{font-family:'LXGW WenKai','Noto Serif SC',serif !important}
+#story-copy.prose p.player{font-family:'Noto Serif SC',serif;font-size:3.7cqw;color:#f3d79b;font-weight:700;margin-left:16%}
+.pv-module-desc{font-family:'Noto Serif SC',serif !important}
 /* 子节点（micro_scenes）：暗红小菱形，危险的岔路 */
 #map-inner .node.is-micro{background-image:none !important;border-radius:28%;line-height:1.05;padding:.2em;background:radial-gradient(circle,#3a0e0a 0%,#1a0605 70%);border:.25cqw solid #b0483a;box-shadow:0 0 1cqw rgba(176,72,58,.6);font-size:1.6cqw;color:#f0c8b8;animation:fx-micro 2.6s ease-in-out infinite}
 #map-inner .node.is-micro{text-indent:0}
@@ -162,7 +161,7 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 #story-label{background:url("assets/nameplate.webp") center/100% 100% no-repeat;filter:drop-shadow(0 .3cqw .4cqw rgba(0,0,0,.7))}
 /* 糊脸大图上的红字：压在大图之上，居中偏下 */
 .fx-flash-text{position:absolute;left:8%;right:8%;top:58%;z-index:1450;pointer-events:none;opacity:0;text-align:center;
-  font-family:'LXGW WenKai','Noto Serif SC',serif;font-size:5.2cqw;line-height:1.6;letter-spacing:.08em;color:#ff8f80;
+  font-family:'Noto Serif SC',serif;font-size:5.2cqw;line-height:1.6;letter-spacing:.08em;color:#ff8f80;
   text-shadow:0 0 .3cqw #000,0 0 .3cqw #000,0 0 .3cqw #000,.25cqw 0 rgba(220,20,20,.95),-.25cqw 0 rgba(60,160,200,.6),0 0 2cqw rgba(0,0,0,.9)}
 @keyframes fx-flash-text{0%{opacity:0}6%{opacity:1}12%{opacity:.3}18%{opacity:1}75%{opacity:1}100%{opacity:0}}
 .fx-flash-text.is-on{animation:fx-flash-text var(--fx-dur,3000ms) ease-out both}
@@ -182,7 +181,7 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 #dice-overlay{position:absolute;inset:0;z-index:1600;display:none;pointer-events:auto}
 #dice-overlay.is-open{display:block;animation:fx-echo .35s ease-out}
 .dice-veil{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 46%,rgba(42,28,16,.92) 0%,rgba(14,9,5,.96) 55%,rgba(4,3,2,.98) 100%)}
-.dice-stage{position:absolute;left:8%;right:8%;top:24%;bottom:18%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.2cqw;text-align:center;color:#ead7af;font-family:'LXGW WenKai','Noto Serif SC',serif;text-shadow:0 0 .3cqw #000,0 .2cqw .5cqw #000}
+.dice-stage{position:absolute;left:8%;right:8%;top:24%;bottom:18%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.2cqw;text-align:center;color:#ead7af;font-family:'Noto Serif SC',serif;text-shadow:0 0 .3cqw #000,0 .2cqw .5cqw #000}
 .dice-label{font-size:4.2cqw;letter-spacing:.12em;color:#e9c98f}
 .dice-icon{width:34cqw;height:34cqw;background:url("assets/dice.webp") center/contain no-repeat;cursor:pointer;animation:bootBreath 2.4s ease-in-out infinite,diceGlow 2.4s ease-in-out infinite;transition:scale .2s ease}
 @keyframes bootBreath{0%,100%{transform:scale(.95)}50%{transform:scale(1.03)}}
@@ -206,3 +205,19 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 #dice-overlay[data-tone="fail"] .dice-verdict{color:#c98b7e}
 #dice-overlay[data-tone="fumble"] .dice-verdict{color:#ff6a5a;text-shadow:0 0 2cqw rgba(200,30,20,.8),0 0 .3cqw #000}
 #dice-overlay[data-tone="fumble"] .dice-veil{background:radial-gradient(ellipse at 50% 46%,rgba(70,10,6,.9) 0%,rgba(20,4,2,.96) 60%,#050000 100%)}
+
+/* ── 全局字体（2026-11-28 第四版）：思源宋体 SemiBold 正文 / Black 标题；暗底文字厚描边 ── */
+#screen{font-family:'Noto Serif SC','Songti SC',serif;font-weight:600}
+#screen *{font-family:'Noto Serif SC','Songti SC',serif}
+#screen .glitching,#story-copy.prose p.system-echo{font-family:"Courier New",Consolas,monospace !important}
+/* 暗底上的文字：白字 + 厚黑描边（stroke 在下、字在上）+ 外晕 */
+#story-copy.prose,#map-inner .node,.dice-stage,.fx-flash-text,.map-floor-badge,.pv-module-desc,.pv-cell,.pv-large-inner,.pv-attr-grid,.pv-item-label{
+  -webkit-text-stroke:.32cqw rgba(8,5,2,.92);paint-order:stroke fill;
+  text-shadow:0 .15cqw .3cqw #000,0 0 1.2cqw rgba(0,0,0,.85)}
+#story-copy.prose{font-size:3.75cqw;line-height:1.85;letter-spacing:.04em;color:#fbf3e2}
+#story-copy.prose p.player{font-weight:900;font-size:3.6cqw;color:#f6d999}
+/* 羊皮纸上的标题 / 铭牌 / 按钮字：Black 字重，浅色压印高光 */
+.nameplate,#story-label,.pv-text,.pv-card-action-label,.pv-dialog-btn-label,.pv-settings-entry-label,.pv-module-title,.pv-module-name,.label{
+  font-weight:900;text-shadow:0 .12cqw 0 rgba(255,236,196,.5),0 -.05cqw 0 rgba(40,24,10,.35)}
+#view-profile .pv-text,#view-home .pv-text{font-weight:900}
+.pv-dialog-body{font-weight:600}

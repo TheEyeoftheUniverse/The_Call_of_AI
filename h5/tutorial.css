@@ -1,0 +1,84 @@
+/* 新手引导:暗幕 + 高亮挖空 + 纸片提示(2026-11-28)
+   只在本文件提供样式,不依赖 pages.css 的类;纸片风格照 .pv-help-slip 自写一份。 */
+
+.tut-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3000;
+  pointer-events: auto;         /* 盖在最上层,吃掉地图/输入框的所有点击 */
+  touch-action: manipulation;
+  opacity: 1;
+  transition: opacity 320ms ease;
+  font-family: var(--font-ui, 'Noto Serif SC', serif);
+}
+.tut-layer.is-out { opacity: 0; pointer-events: none; }
+
+/* 高亮框:自身透明开孔,靠超大 box-shadow 铺满暗幕;暗金描边微微呼吸 */
+.tut-hl {
+  position: absolute;
+  left: 0; top: 0; width: 0; height: 0;
+  border-radius: 2cqw;
+  box-shadow: 0 0 0 200vmax rgba(6,4,2,.82);
+  transition: left 350ms cubic-bezier(.3,.8,.3,1),
+              top 350ms cubic-bezier(.3,.8,.3,1),
+              width 350ms cubic-bezier(.3,.8,.3,1),
+              height 350ms cubic-bezier(.3,.8,.3,1);
+  pointer-events: none;
+}
+.tut-hl::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid rgba(198,156,74,.9);
+  box-shadow: inset 0 0 1.8cqw rgba(232,186,96,.45),
+              0 0 1.4cqw rgba(214,164,74,.5);
+  animation: tut-breath 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes tut-breath {
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
+}
+
+/* 纸片提示:羊皮纸渐变底 + 深棕字 + 红色图钉 + 轻微旋转 + 投影 */
+.tut-slip {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  max-width: 76cqw;
+  padding: 1.5cqw 2.4cqw 1.7cqw;
+  text-align: center;
+  font-family: var(--font-ui, 'Noto Serif SC', serif);
+  font-size: 2.55cqw;
+  line-height: 1.5;
+  letter-spacing: .05em;
+  color: #2b1d12;
+  background: radial-gradient(ellipse at 30% 20%, #f0dfb8 0%, #dcc394 60%, #c7a873 100%);
+  border: 1px solid rgba(80,52,28,.55);
+  border-radius: .4cqw .9cqw .5cqw 1cqw;
+  box-shadow: 0 1.2cqw 2cqw rgba(10,6,3,.55), inset 0 0 1.6cqw rgba(120,80,40,.35);
+  rotate: -1.4deg;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease, translate 300ms cubic-bezier(.2,.8,.3,1);
+}
+.tut-slip::before {
+  content: '';
+  position: absolute;
+  top: -.9cqw; left: 50%;
+  width: 1.8cqw; height: 1.8cqw;
+  margin-left: -.9cqw;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #c9584a, #5a1410);
+  box-shadow: 0 .3cqw .5cqw rgba(0,0,0,.6);
+}
+.tut-slip b { font-size: 2.75cqw; font-weight: 700; letter-spacing: .16em; }
+.tut-slip small { display: block; margin-top: .55cqw; font-size: 1.95cqw; letter-spacing: .09em; color: #5a4326; }
+
+/* 高亮区下方:按顶边定位,从上方轻微下落 */
+.tut-slip--below { translate: -50% -1.2cqw; }
+.tut-slip--below.is-open { opacity: 1; translate: -50% 0; }
+/* 高亮区上方:按底边定位,同样轻微下落 */
+.tut-slip--above { translate: -50% calc(-100% - 1.2cqw); }
+.tut-slip--above.is-open { opacity: 1; translate: -50% -100%; }
