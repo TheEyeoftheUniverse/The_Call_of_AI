@@ -96,6 +96,8 @@
     const flags = ws.flags || {};
     const warned = Object.keys(flags).filter((f) => /warning_shown$/.test(f) && flags[f]);
     return {
+      doorOpen: !!flags.door_unlocked,
+      knocked: !!flags.guest_bedroom_first_knock_shown,
       san: typeof p.san === 'number' ? p.san : null,
       hp: typeof p.hp === 'number' ? p.hp : null,
       active,
@@ -104,8 +106,14 @@
     };
   }
 
+  // 临时场景：玩家敲了次卧的门但人还在走廊——这一处停留期间显示「门关着」那张
+  let sceneOverride = null;
   function sceneFor(snap) {
     if (!snap.loc) return '';
+    if (sceneOverride && sceneOverride.loc === snap.loc) return sceneOverride.key;
+    sceneOverride = null;
+    // 艾米莉：门锁着时是关着的门（门缝下有她的脚影），开门后才看得到她
+    if (snap.loc === 'guest_bedroom' && !snap.doorOpen) return 'guest_bedroom_closed';
     if (snap.active.length && ACTIVE_VARIANT[snap.loc]) return soften(ACTIVE_VARIANT[snap.loc]);
     return SCENES.has(snap.loc) ? soften(snap.loc) : '';
   }
@@ -125,10 +133,25 @@
     setTimeout(() => screen.classList.remove('fx-shake'), ms + 50);
   }
 
-  // 持续颤抖（危险实体追逐期间）
+  // 危险实体追逐期间：不再持续晃动（晃眼），改为每隔 7–14 秒随机抖一下；地图染红
+  let threatTimer = 0;
   function tremble(on) {
-    screen.style.setProperty('--fx-tremble', (0.18 * k()).toFixed(2) + 'cqw');
-    screen.classList.toggle('fx-tremble', !!on);
+    const map = document.getElementById('map-inner');
+    if (map) map.classList.toggle('is-threat', !!on);
+    if (on && !threatTimer) {
+      const tick = () => {
+        threatTimer = setTimeout(() => {
+          if (!threatTimer) return;
+          shake(0.4, 280);
+          buzz([35]);
+          tick();
+        }, 7000 + Math.random() * 7000);
+      };
+      tick();
+    } else if (!on && threatTimer) {
+      clearTimeout(threatTimer);
+      threatTimer = 0;
+    }
   }
 
   // 暗角脉冲：color = 'blood' | 'void'
@@ -282,6 +305,11 @@
       }
     }
     tremble(next.active.length > 0);
+    if (next.knocked && !prev.knocked && !next.doorOpen) {
+      sceneOverride = { loc: next.loc, key: 'guest_bedroom_closed' };
+      showScene('guest_bedroom_closed');
+      buzz([25, 60, 25]);   // 敲门的手感
+    }
   }
 
   // 游戏中途切换「弱化恐怖」：立刻换成对应版本的场景图

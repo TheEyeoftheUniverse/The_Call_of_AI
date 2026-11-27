@@ -145,7 +145,8 @@
   }
 
   // ── 等待态：FrameAnim + 输入禁用 ─────────────────────────────
-  function setBusy(busy) {
+  // quiet=true：纯地图移动（不调用模型），只眨一下眼，不播发光的等待动画
+  function setBusy(busy, quiet) {
     S.busy = !!busy;
     const input = document.getElementById('action-input');
     const send = document.getElementById('send-button');
@@ -161,7 +162,8 @@
     const anim = window.FrameAnim;
     if (anim) {
       try {
-        if (busy) anim.startWaiting();
+        if (busy && quiet) { if (anim.blinkNow) anim.blinkNow(); }
+        else if (busy) anim.startWaiting();
         else anim.stopWaiting();
       } catch (err) { /* 动画失败不影响功能 */ }
     }
@@ -370,7 +372,7 @@
       if (!text) return;
       body.input = text;
       appendLine('user', text);
-      if (input) input.value = '';
+      if (input) { input.value = ''; input.blur(); }
     } else if (body.move_to) {
       const room = (S.mapData && S.mapData.locations && S.mapData.locations[body.move_to]) || null;
       const known = room && room.display_name && room.display_name !== '?' && room.visited !== false;
@@ -386,7 +388,7 @@
       return;
     }
 
-    setBusy(true);
+    setBusy(true, !!body.move_to && !body.input);
     S.before = window.Horror ? window.Horror.snapshot(S.gameState, S.mapData) : null;
     try {
       const res = await api('/action', { method: 'POST', body: withCustomApi(body) });
@@ -402,7 +404,7 @@
       appendLine('assistant', '网络错误，请稍后重试。');
     } finally {
       setBusy(false);
-      if (input && !input.disabled) input.focus();
+      // 发送后不自动重新聚焦：输入框回到外框之下（玩家点一下即可继续输入）
     }
   }
 
@@ -599,7 +601,9 @@
     mapNodes = {};
 
     const floor = floorOf(locations[current]);
-    const keys = Object.keys(locations).filter((key) => floorOf(locations[key]) === floor);
+    // 子节点（micro_scenes，如「门缝」「以刀自尽」）不参与房间排版，挂在父地点旁边单独画
+    const isMicro = (key) => !!(locations[key] && locations[key].is_micro_scene);
+    const keys = Object.keys(locations).filter((key) => !isMicro(key) && floorOf(locations[key]) === floor);
     const nodeSize = Math.round(height * NODE_FRACTION);
     const points = layoutFloor(keys, locations, width, height, nodeSize);
     const reach = reachableSet(mapData);
@@ -673,6 +677,25 @@
       const name = room.visited ? String(room.display_name || st.key) : '?';
       const node = makeNode(st.key, (st.down ? '↓' : '↑') + name, st.point, Math.round(nodeSize * 0.8), {
         reachable: reach.has(st.key), ariaLabel: (st.down ? '下楼：' : '上楼：') + name, extraClass: 'is-stairs'
+      });
+      mapWorld.append(node);
+    });
+
+    // 4) 子节点：挂在父地点右上方的小菱形节点，用细线连回父节点；点击进入（不调用模型，由引擎硬规则处理，
+    //    多数是通往结局的危险选择，首次进入会先给警告）
+    Object.keys(locations).filter(isMicro).forEach((key, i) => {
+      const room = locations[key];
+      const parent = points[room.parent_location];
+      if (!parent) return;
+      const size = Math.round(nodeSize * 0.74);
+      const tries = [[0.78, -0.62], [-0.78, -0.62], [0.95, 0.1], [-0.95, 0.1], [0.78, 0.62], [-0.78, 0.62]];
+      const pick = tries.map(([kx, ky]) => ({ x: parent.x + nodeSize * kx, y: parent.y + nodeSize * ky }))
+        .find((pt) => pt.y >= top - nodeSize * 0.2 && pt.y <= bottom && clear(pt)) || { x: parent.x + nodeSize * 0.78, y: parent.y - nodeSize * 0.62 };
+      taken.push(pick);
+      line(parent, pick, false);
+      const name = String(room.display_name || key);
+      const node = makeNode(key, name, pick, size, {
+        reachable: reach.has(key), ariaLabel: '子节点：' + name, extraClass: 'is-micro'
       });
       mapWorld.append(node);
     });

@@ -50,5 +50,9 @@
  "emily_exit": [
   "ref_scene.png",
   "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A spot in a dim basement marked with hurried chalk arrows and a scrawled circle, where another perfectly round hole of absolute black swallows all light, an exit to somewhere else. A dropped flashlight lies beside it."
+ ],
+ "guest_bedroom_closed": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. Seen from a dark upstairs hallway: a closed, locked old bedroom door fills most of the picture, a tarnished brass doorknob, peeling yellowed wallpaper around the frame. A thin line of weak lamplight leaks from the gap under the door, and the light is broken by the shadow of two feet standing just behind the door - someone inside is holding their breath and listening. Cold, tense, quiet."
  ]
 }

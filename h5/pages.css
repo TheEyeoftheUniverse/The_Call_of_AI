@@ -599,3 +599,15 @@
 .pv-credits .pv-dialog-body p { text-align: center; margin: 0 0 .35em; font-size: 2.6cqw; line-height: 1.6; }
 .pv-credits .pv-dialog-body p:nth-child(odd) { margin-top: .5em; font-size: 2.3cqw; letter-spacing: .3em; color: #6b4a2b; }
 .pv-credits .pv-dialog-body p:last-child { margin-top: .9em; font-size: 2.1cqw; color: #7a5a3a; letter-spacing: .1em; }
+
+/* 弱化恐怖说明：钉在这一行下方的一张小纸片 */
+.pv-help-slip { position: absolute; left: 30%; top: 60.6%; width: 46%; padding: 1.6cqw 2.2cqw; pointer-events: none;
+  font-size: 2.35cqw; line-height: 1.6; letter-spacing: .04em; color: #2b1d12;
+  background: radial-gradient(ellipse at 30% 20%, #f0dfb8 0%, #dcc394 60%, #c7a873 100%);
+  border: 1px solid rgba(80,52,28,.55); border-radius: .4cqw .9cqw .5cqw 1cqw;
+  box-shadow: 0 1.2cqw 2cqw rgba(10,6,3,.55), inset 0 0 1.6cqw rgba(120,80,40,.35);
+  rotate: -1.4deg; opacity: 0; translate: 0 -1cqw; transition: opacity 200ms ease, translate 260ms cubic-bezier(.2,.8,.3,1); }
+.pv-help-slip.is-open { opacity: 1; translate: 0 0; pointer-events: auto; }
+.pv-help-slip::before { content: ''; position: absolute; top: -.9cqw; left: 50%; width: 1.8cqw; height: 1.8cqw; margin-left: -.9cqw; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #c9584a, #5a1410); box-shadow: 0 .3cqw .5cqw rgba(0,0,0,.6); }
+.pv-help-slip b { font-size: 2.6cqw; letter-spacing: .2em; }

@@ -34,6 +34,12 @@ for(const item of mapping.items){
  parent.append(el);
 }
 
+// 输入框挂到 stage 层（原本在底栏里，被底栏的层叠上下文困在外框之下）：
+// 平时在触手外框之下（999 < 1000），获得焦点时浮到外框之上（1002），失焦/发送后回去。
+(()=>{const inp=document.getElementById('action-input'),t=model0('action-input');if(!inp||!t)return;
+ Object.assign(inp.style,{left:t.x+'%',top:t.y+'%',width:t.w+'%',height:t.h+'%',zIndex:999});screen.append(inp);
+ inp.addEventListener('focus',()=>{inp.style.zIndex=1002;});inp.addEventListener('blur',()=>{inp.style.zIndex=999;});})();
+function model0(id){const it=mapping.items.find(i=>i.id===id);return it&&it.target;}
 const map=document.getElementById('map-inner');
 const mapWorld=document.createElement('div');mapWorld.className='map-world';map.append(mapWorld);
 const MAP_U=170,MAP_W=1520.64,MAP_H=476.16,DESIGN_W=1584;

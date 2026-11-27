@@ -124,3 +124,16 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 @font-face{font-family:'Zhuque Fangsong';src:url("assets/fonts/ZhuqueFangsong.woff2") format("woff2");font-weight:400;font-display:swap}
 #story-copy.prose{font-family:'Zhuque Fangsong','Noto Serif SC','Songti SC',serif;font-size:3.45cqw;letter-spacing:.05em}
 #story-copy.prose p.player{font-family:'Noto Serif SC','Songti SC',serif;font-size:3.15cqw}
+/* 子节点（micro_scenes）：暗红小菱形，危险的岔路 */
+#map-inner .node.is-micro{background-image:none !important;border-radius:28%;line-height:1.05;padding:.2em;background:radial-gradient(circle,#3a0e0a 0%,#1a0605 70%);border:.25cqw solid #b0483a;box-shadow:0 0 1cqw rgba(176,72,58,.6);font-size:1.6cqw;color:#f0c8b8;animation:fx-micro 2.6s ease-in-out infinite}
+#map-inner .node.is-micro{text-indent:0}
+#map-inner .node.is-micro::before{content:none}
+@keyframes fx-micro{50%{box-shadow:0 0 2cqw rgba(200,70,50,.85)}}
+/* 危险实体追逐中：地图慢慢渗红 */
+#map-inner::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:3;opacity:0;transition:opacity 1.6s ease;
+  -webkit-mask:url("assets/map-mask.png") center/100% 100% no-repeat;mask:url("assets/map-mask.png") center/100% 100% no-repeat;
+  background:radial-gradient(ellipse at 50% 50%,rgba(150,14,8,.18) 0%,rgba(110,6,4,.5) 75%,rgba(60,0,0,.7) 100%);mix-blend-mode:multiply}
+#map-inner.is-threat::after{opacity:1;animation:fx-mapblood 3.2s ease-in-out infinite}
+@keyframes fx-mapblood{50%{opacity:.7}}
+#screen[data-reduce-horror="1"] #map-inner.is-threat::after{animation:none;opacity:.45}
+#screen #action-input:focus,#screen #action-input:focus-visible{outline:none}

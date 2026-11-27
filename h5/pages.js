@@ -875,13 +875,15 @@
         btn.addEventListener('click', () => { closeSettings(); setView('home'); });
         continue;
       }
-      // 「弱化恐怖」旁的问号：说明这个开关做什么
+      // 「弱化恐怖」旁的问号：点一下在这一行下方钉出一张小纸片说明，再点（或点别处）收起
       if (item.id === 'icon_help_q') {
         const btn = canvasButton(pageMain, item, { pack: 'settings', label: '弱化恐怖说明', zIndex: ZOFF + (item.zIndex || 0) });
-        btn.addEventListener('click', () => openDialog({ title: '弱化恐怖', paragraphs: [
-          '打开后，游戏会减弱恐怖表现：外框的眼睛不再随机眨动，之后加入的惊吓演出也会变得温和或直接跳过。',
-          '剧情、检定与结局不受影响。'
-        ] }));
+        const slip = make('div', 'pv-help-slip');
+        slip.style.zIndex = ZOFF + 20;
+        slip.innerHTML = '<b>弱化恐怖</b><br>恐怖演出照常发生，但会减弱：震动与闪烁更轻、颜色更淡，客厅的管家换成温和的画面。剧情、检定与结局不受影响。';
+        pageMain.append(slip);
+        btn.addEventListener('click', (e) => { e.stopPropagation(); slip.classList.toggle('is-open'); });
+        pageMain.addEventListener('click', (e) => { if (e.target !== btn) slip.classList.remove('is-open'); });
         continue;
       }
       // 其余图层（装饰/分隔线/图标）静态叠加
