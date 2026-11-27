@@ -65,6 +65,8 @@ python h5/launcher.py
 
 ### 环境变量
 
+部署到魔搭创空间的完整填法与验收步骤见 [DEPLOY_MODELSCOPE.md](DEPLOY_MODELSCOPE.md)。
+
 | 变量 | 默认 | 说明 |
 |------|------|------|
 | `PROVIDER_BASE_URL` / `PROVIDER_API_KEY` / `PROVIDER_MODEL` | — | 主办方网关（OpenAI 兼容） |
@@ -76,6 +78,7 @@ python h5/launcher.py
 | `TCOAI_ROUND_LIMIT` | `10` | 网关模式每局轮数上限；最后一轮由主持人收束成结尾并进入结局 |
 | `TCOAI_QUOTA_FILE` | `data/gateway_quota.json` | 额度计数文件（按北京时间每日重置） |
 | `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` / `STUDIO_HOST` | — | 魔搭创空间 OAuth；未配置时登录入口返回 503 |
+| `MODELSCOPE_MODEL` | `deepseek-ai/DeepSeek-V4-Pro-0813` | 魔搭登录玩家使用的魔搭模型 ID（与网关的 `PROVIDER_MODEL` 无关） |
 | `WIRING_PORT` / `WIRING_ENGINE_PORT` | `8900` / `8901` | 前台端口 / 引擎内部端口 |
 | `TCOAI_ENGINE_ROOT` / `TCOAI_H5_ROOT` | 仓库根 / `h5/` | 非标准目录布局时覆盖 |
 

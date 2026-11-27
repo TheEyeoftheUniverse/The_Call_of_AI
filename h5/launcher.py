@@ -93,8 +93,9 @@ OAUTH_CLIENT_ID = os.environ.get("OAUTH_CLIENT_ID") or ""
 OAUTH_CLIENT_SECRET = os.environ.get("OAUTH_CLIENT_SECRET") or ""
 OAUTH_SCOPES = os.environ.get("OAUTH_SCOPES") or "openid profile api-inference"
 STUDIO_HOST = os.environ.get("STUDIO_HOST") or ""
-# 注入到引擎 custom_api 的预置模型（比赛预置路线；本地联调可覆盖）
-OAUTH_INJECT_MODEL = os.environ.get("PROVIDER_MODEL") or "deepseek-ai/DeepSeek-V4-Pro-0813"
+# 魔搭登录玩家走魔搭 API-Inference 时用的模型。必须是魔搭上的模型 ID，
+# 不能沿用 PROVIDER_MODEL（那是主办方网关的路由组名，魔搭不认）。
+OAUTH_INJECT_MODEL = os.environ.get("MODELSCOPE_MODEL") or "deepseek-ai/DeepSeek-V4-Pro-0813"
 OAUTH_INJECT_BASE_URL = "https://api-inference.modelscope.cn/v1"
 # 仅本地测试注入逻辑用：塞一个假 token 进 token 表。绝不出现在任何部署配置里。
 OAUTH_FAKE_TOKEN_FOR_TEST = os.environ.get("OAUTH_FAKE_TOKEN_FOR_TEST") or ""
