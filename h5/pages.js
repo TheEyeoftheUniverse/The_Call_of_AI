@@ -26,10 +26,10 @@
   const PLACEHOLDER_LINE = '该功能在联调阶段接入。';
   // TODO(定稿)：制作人员名单；开源许可（引擎 AGPL）与 AI 使用披露口径待与创作手记对齐
   const CREDITS_PARAGRAPHS = [
-    '策划：待定稿',
-    '程序：待定稿',
-    '美术：待定稿',
-    '名单待定稿'
+    '— 策划 —', 'salmonrun',
+    '— 程序 —', 'DeepSeek V4.1 Flash　GLM-5.3 Flash　Qwen3.8 27B　Kimi K3.1 Pro　GPT-6.2 Sol　Muse Wonder',
+    '— 美术 —', 'GPT Image 2.5　Gemini 3 Pro Image　Claude Opus 5.5　MiniMax H3',
+    '剧情主持由大语言模型实时生成'
   ];
   // TODO(定稿)：玩法说明三段文案（面向没玩过 CoC 跑团的评委/玩家）
   const HOWTO_PARAGRAPHS = [
@@ -78,7 +78,7 @@
   const MODAL_CLOSE_MS = 180;          // 弹窗淡出过渡时长（与 pages.css .pv-modal 一致）
 
   const SETTINGS_KEY = 'ui-settings';  // 设置偏好 localStorage 键
-  const SETTINGS_DEFAULTS = { music: true, sound: true, vibrate: false, reduceHorror: false };
+  const SETTINGS_DEFAULTS = { music: true, sound: true, vibrate: true, reduceHorror: false };
   const TOGGLE_KEYS = {
     toggle_music: 'music',
     toggle_sound: 'sound',
@@ -218,11 +218,11 @@
   // 四边/四角的边框像素按等比缩放因子缩放，只有内部均匀纸纹随框铺开。
   // slice / 素材像素为离线实测值（透明外边距 6px + 装饰边线厚度）。
   const PANEL_METRICS = {
-    'panel_core.png': { srcW: 1217, srcH: 256, slice: 40 },
-    'panel_skills.png': { srcW: 1216, srcH: 569, slice: 45 },
-    'panel_inventory.png': { srcW: 1622, srcH: 320, slice: 34 },
-    'panel_clues.png': { srcW: 1624, srcH: 438, slice: 36 },
-    'panel_large.png': { srcW: 1624, srcH: 1920, slice: 48 }
+    'panel_core.webp': { srcW: 1217, srcH: 256, slice: 40 },
+    'panel_skills.webp': { srcW: 1216, srcH: 569, slice: 45 },
+    'panel_inventory.webp': { srcW: 1622, srcH: 320, slice: 34 },
+    'panel_clues.webp': { srcW: 1624, srcH: 438, slice: 36 },
+    'panel_large.webp': { srcW: 1624, srcH: 1920, slice: 48 }
   };
 
   function panelLayer(parent, rel, spec, options) {
@@ -263,7 +263,7 @@
   function setView(name) {
     if (VIEWS.indexOf(name) < 0) throw new Error('未知视图：' + name);
     screen.dataset.view = name;
-    if (name === 'home') refreshSaveState();   // 回主页时刷新继续按钮态
+    if (name === 'home') { refreshSaveState(); if (typeof playHomeEntrance === 'function') playHomeEntrance(); }   // 回主页时刷新继续按钮态
     if (name === 'profile') { if (cardPreview) exitCardPreview(); refreshProfileState(); }   // 进个人信息页拉最新 /state
     if (name === 'game' && !howtoShown()) showHowTo();
   }
@@ -293,15 +293,15 @@
   function buildHome() {
     const spec = specs.homepage;
     const canvasWidth = spec.canvas.width;
-    // 标题已烘焙进 home_bg.png —— 不再叠标题文字
+    // 标题已烘焙进 home_bg.webp —— 不再叠标题文字
     const bgUrl = assetUrl('homepage', spec.background.asset);
     homeView.style.backgroundImage = 'url("' + bgUrl + '")';
     homeView.dataset.asset = bgUrl;
 
     // 背景视频：正放一次 → 淡出停在静态背景 → 休息 20–30 秒（随机）→ 再正放一趟。
-    // 播放前后各做一次透明度淡入/淡出：视频帧与 home_bg.png 在时钟区等处仍有色差，
+    // 播放前后各做一次透明度淡入/淡出：视频帧与 home_bg.webp 在时钟区等处仍有色差，
     // 直接切会跳变，淡入淡出让每次起播/收播都无突变（主开发者 2026-11-27 定）。
-    // poster 与兜底 = 包内 home_bg.png
+    // poster 与兜底 = 包内 home_bg.webp
     const video = make('video', 'pv-video');
     video.muted = true;
     video.loop = false;
@@ -317,7 +317,7 @@
     video.src = assetUrl('homepage', 'idle-bg-h264.mp4');   // H.264：原片 HEVC Main10 在多数桌面浏览器放不了
     video.dataset.asset = video.src;
     video.classList.add('is-fading');
-    // 浏览器不支持该编码（HEVC）时移掉视频层，露出 home_bg.png 兜底背景
+    // 浏览器不支持该编码（HEVC）时移掉视频层，露出 home_bg.webp 兜底背景
     video.addEventListener('error', () => video.remove());
     homeView.append(video);
     const tryPlay = () => {
@@ -420,18 +420,11 @@
     if (item.id === 'settings') { openSettings(); return; }
     if (item.id === 'credits') {
       // TODO(定稿)：制作人员名单 + 开源许可 / AI 使用披露
-      openDialog({ title: item.label, paragraphs: CREDITS_PARAGRAPHS });
+      openDialog({ title: item.label, paragraphs: CREDITS_PARAGRAPHS, className: 'pv-credits' });
       return;
     }
     if (item.id === 'character_card') { openCharacterCard(); return; }
-    if (item.id === 'module' || item.label === '模组') {
-      openDialog({ title: '模组', paragraphs: [
-        '《门缝》· 单人短模',
-        '深夜，你在一间陌生的老宅卧室中醒来。门缝透出走廊微弱的光，窗外是无尽的平原。',
-        '更多模组，敬请期待。'
-      ] });
-      return;
-    }
+    if (item.id === 'mods' || item.label === '模组') { openModuleCard(); return; }
     openDialog({ title: item.label, paragraphs: ['敬请期待。'] });
   }
 
@@ -714,7 +707,7 @@
   function openDialog(config) {
     if (activeDialog) closeDialog();
     const frame = createModalFrame({
-      className: 'pv-dialog',
+      className: 'pv-dialog' + (config.className ? ' ' + config.className : ''),
       title: config.title,
       paragraphs: config.paragraphs,
       actions: config.actions,
@@ -1194,8 +1187,14 @@
     showCardPreview(card);
   }
 
+  function setClueTabLabel(label) {
+    const tab = specs.profile.navigationTabs.find((t) => t.id === 'clues');
+    profileView.querySelectorAll('.pv-text').forEach((n) => { if (n.textContent === (label === '背景' ? tab.label : '背景')) n.textContent = label; });
+  }
+
   function showCardPreview(card) {
     cardPreview = card;
+    setClueTabLabel('背景');
     profileState = cardToState(card);
     profileView.classList.add('is-card-preview');
     if (profileSlots.modalTitle) profileSlots.modalTitle.textContent = '角色卡';
@@ -1207,9 +1206,158 @@
 
   function exitCardPreview() {
     cardPreview = null;
+    setClueTabLabel(specs.profile.navigationTabs.find((t) => t.id === 'clues').label);
     profileState = null;
     profileView.classList.remove('is-card-preview');
     if (profileSlots.modalTitle) profileSlots.modalTitle.textContent = '个人信息';
+  }
+
+  // ---- COC7 角色卡经典信息（只用于展示；检定数值以服务端为准） ----
+  const ATTR_ORDER = [['STR', '力量'], ['CON', '体质'], ['SIZ', '体型'], ['DEX', '敏捷'],
+    ['APP', '外貌'], ['INT', '智力'], ['POW', '意志'], ['EDU', '教育']];
+  const BG_LABELS = [['personal_description', '个人描述'], ['ideology_beliefs', '思想与信念'],
+    ['significant_people', '重要之人'], ['meaningful_locations', '意义非凡之地'],
+    ['treasured_possessions', '宝贵之物'], ['traits', '特质']];
+  const ERA_NAMES = { modern: '现代', '1920s': '1920 年代' };
+  function cocDerived(attrs, age) {
+    const str = +attrs.STR || 0, siz = +attrs.SIZ || 0, dex = +attrs.DEX || 0, sum = str + siz;
+    const table = [[64, '-2', -2], [84, '-1', -1], [124, '0', 0], [164, '+1D4', 1], [204, '+1D6', 2], [284, '+2D6', 3], [364, '+3D6', 4]];
+    const row = table.find((t) => sum <= t[0]) || ['', '+4D6', 5];
+    let mov = (dex > siz && str > siz) ? 9 : (dex >= siz || str >= siz) ? 8 : 7;
+    const a = +age || 0;
+    if (a >= 40) mov -= Math.min(5, Math.floor((a - 30) / 10));
+    return { db: row[1], build: row[2], mov };
+  }
+
+  function renderCardAttributes(spec, card) {
+    const core = spec.tabViews.overview.panels.find((p) => p.id === 'core_attributes');
+    const ribbon = core.sectionRibbon, frame = Object.assign({}, core.panelFrame, { heightPct: 14 });
+    panelLayer(profileDynamic, 'assets/frames/panel_skills.webp', frame, { zIndex: core.panelFrame.zIndex, canvas: spec.canvas });
+    layer(profileDynamic, 'profile', ribbon.asset, ribbon, { zIndex: ribbon.zIndex });
+    text(profileDynamic, core.sectionTitleSlot, { fontSizePx: 26, color: PROFILE_RIBBON_TEXT_COLOR, canvasWidth: spec.canvas.width, zIndex: 4, value: '属性' });
+    const attrs = card.attributes || {}, d = card.derived || {};
+    const extra = cocDerived(attrs, card.age);
+    const grid = make('div', 'pv-attr-grid');
+    grid.style.left = (frame.leftPct + 2.2) + '%';
+    grid.style.top = (frame.topPct + 1.1) + '%';
+    grid.style.width = (frame.widthPct - 4.4) + '%';
+    grid.style.height = (frame.heightPct - 2.2) + '%';
+    const cellOf = (name, value, sub) => {
+      const c = make('div', 'pv-attr-cell');
+      const n = make('span', 'pv-attr-name'); n.textContent = name;
+      const v = make('span', 'pv-attr-value'); v.textContent = value;
+      c.append(n, v);
+      if (sub) { const t = make('span', 'pv-attr-sub'); t.textContent = sub; c.append(t); }
+      grid.append(c);
+    };
+    ATTR_ORDER.forEach(([key, name]) => {
+      const v = +attrs[key] || 0;
+      cellOf(name, v || '--', v ? Math.floor(v / 2) + '/' + Math.floor(v / 5) : '');
+    });
+    cellOf('生命', d.hp_max || '--');
+    cellOf('理智', d.san_current || '--');
+    cellOf('魔法', d.mp_max || '--');
+    cellOf('幸运', d.luck || attrs.LUCK || '--');
+    cellOf('移动', extra.mov);
+    cellOf('伤害加值', extra.db);
+    cellOf('体格', extra.build);
+    cellOf('年代', ERA_NAMES[card.era] || card.era_custom || card.era || '--');
+    profileDynamic.append(grid);
+  }
+
+  // 深拷贝并整体下移（%），用来把 spec 的面板挪到属性面板下面
+  function shiftDeep(obj, dy) {
+    if (Array.isArray(obj)) return obj.map((v) => shiftDeep(v, dy));
+    if (!obj || typeof obj !== 'object') return obj;
+    const out = {};
+    for (const k of Object.keys(obj)) out[k] = k === 'topPct' && typeof obj[k] === 'number' ? obj[k] + dy : shiftDeep(obj[k], dy);
+    return out;
+  }
+
+  // ---- 模组卡片：空白大框 + 封面 + 名称标签 + 简介小面板 + 左右切换（模组多了就能翻） ----
+  const MODULE_COVERS = { default_module: 'assets/scenes/second_floor_hallway.webp' };
+  async function openModuleCard() {
+    const res = await api('/modules');
+    const modules = res.ok && res.data && Array.isArray(res.data.modules) && res.data.modules.length
+      ? res.data.modules : [{ name: '门缝', module_type: '单人短模', description: '', filename: 'default_module' }];
+    const W = window.__WIRING__;
+    let idx = W && W.state && typeof W.state.moduleIndex === 'number' ? W.state.moduleIndex : 0;
+    if (idx >= modules.length) idx = 0;
+
+    const overlay = make('div', 'pv-module-overlay');
+    const scrim = make('div', 'pv-module-scrim');
+    const card = make('div', 'pv-module-card');
+    overlay.append(scrim, card);
+    const close = () => { overlay.classList.add('is-closing'); setTimeout(() => overlay.remove(), 220); };
+    scrim.addEventListener('click', close);
+
+    const P = (l, t, w, h) => ({ leftPct: l, topPct: t, widthPct: w, heightPct: h });
+    const frameH = 86 * 1499 / 996 * 9 / 16;
+    layer(card, 'profile', 'assets/frames/modal_frame_blank.webp', P(7, 10, 86, frameH), { zIndex: 1 });
+    const title = text(card, P(35, 10.3, 30, 3.4), { value: '模组', fontSizePx: 52, align: 'center', color: '#2b1d12', zIndex: 3, canvasWidth: 1152 });
+    title.classList.add('pv-module-title');
+    const closeBtn = canvasButton(card, P(80.5, 9.2, 10, 5.4), { pack: 'profile', label: '关闭模组', zIndex: 4, className: 'pv-shadow' });
+    closeBtn.style.backgroundImage = 'url("' + assetUrl('profile', 'assets/frames/btn_close_blank.webp') + '")';
+    closeBtn.style.backgroundSize = 'contain';
+    const x = make('span', 'pv-module-x'); x.textContent = '✕'; closeBtn.append(x);
+    closeBtn.addEventListener('click', close);
+
+    // 封面：相框（素材 1105×1220）+ 框内插画
+    const coverBox = P(27, 15.6, 46, 46 / (1105 / 1220) * 9 / 16);
+    // 相框中间是不透明的深色底：插画叠在相框之上，按实测镂空位置内缩
+    const art = make('div', 'pv-layer pv-module-art');
+    box(art, P(coverBox.leftPct + coverBox.widthPct * 0.075, coverBox.topPct + coverBox.heightPct * 0.065,
+      coverBox.widthPct * 0.845, coverBox.heightPct * 0.845));
+    art.style.zIndex = 3;
+    card.append(art);
+    layer(card, 'profile', 'assets/frames/photo_frame_blank.webp', coverBox, { zIndex: 2 });
+
+    const prev = canvasButton(card, P(12, 27, 10, 6), { label: '上一个模组', zIndex: 4 });
+    const next = canvasButton(card, P(78, 27, 10, 6), { label: '下一个模组', zIndex: 4 });
+    prev.classList.add('pv-module-arrow'); prev.textContent = '‹';
+    next.classList.add('pv-module-arrow'); next.textContent = '›';
+    const counter = text(card, P(20, 45.4, 60, 2.2), { value: '', fontSizePx: 22, align: 'center', color: '#5a3f26', zIndex: 3, canvasWidth: 1152 });
+
+    const name = text(card, P(15, 47.6, 70, 4.4), { value: '', fontSizePx: 64, align: 'center', color: '#2b1d12', zIndex: 3, canvasWidth: 1152 });
+    name.classList.add('pv-module-name');
+    const tags = text(card, P(15, 52.2, 70, 2.4), { value: '', fontSizePx: 24, align: 'center', color: '#5a3f26', zIndex: 3, canvasWidth: 1152 });
+
+    panelLayer(card, 'assets/frames/panel_clues.webp', P(13, 56.2, 74, 13.6), { zIndex: 2 });
+    layer(card, 'profile', 'assets/frames/ribbon_section.webp', P(13, 55.0, 23, 3.0), { zIndex: 3 });
+    text(card, P(14.3, 55.2, 19, 2.4), { value: '简介', fontSizePx: 26, color: PROFILE_RIBBON_TEXT_COLOR, zIndex: 4, canvasWidth: 1152 });
+    const desc = make('div', 'pv-module-desc');
+    box(desc, P(16.5, 59.0, 67, 9.6));
+    desc.style.zIndex = 5;
+    card.append(desc);
+
+    const go = make('button', 'pv-layer pv-btn pv-shadow pv-card-action');
+    go.type = 'button';
+    box(go, P(31, 71.4, 38, 38 * (388 / 1049) * 9 / 16));
+    go.style.zIndex = 4;
+    go.style.backgroundImage = 'url("' + assetUrl('settings', 'assets/frames/btn_action_blank.webp') + '")';
+    const goLabel = make('span', 'pv-card-action-label'); goLabel.textContent = '以此模组开始';
+    go.append(goLabel);
+    card.append(go);
+
+    function render() {
+      const m = modules[idx];
+      art.style.backgroundImage = 'url("' + (MODULE_COVERS[m.filename] || 'assets/manor.webp') + '")';
+      name.textContent = '《' + (m.name || '未命名模组') + '》';
+      tags.textContent = [m.module_type, m.target_rounds ? '约 ' + m.target_rounds + ' 轮' : '', m.era === '1920s' ? '1920 年代' : ''].filter(Boolean).join(' · ') || '单人短模';
+      desc.textContent = m.description || '';
+      counter.textContent = (idx + 1) + ' / ' + modules.length + (modules.length === 1 ? '　更多模组敬请期待' : '');
+      prev.disabled = next.disabled = modules.length < 2;
+    }
+    prev.addEventListener('click', () => { idx = (idx - 1 + modules.length) % modules.length; render(); });
+    next.addEventListener('click', () => { idx = (idx + 1) % modules.length; render(); });
+    go.addEventListener('click', () => {
+      if (W && W.state) W.state.moduleIndex = idx;
+      close();
+      if (W && typeof W.startGame === 'function') W.startGame(false); else setView('game');
+    });
+    render();
+    modalLayer.append(overlay);
+    requestAnimationFrame(() => centerAllButtons(card));
   }
 
   // 角色卡模式下，线索区换成两个操作钮（与设置页同款羊皮按钮）
@@ -1218,22 +1366,16 @@
       { label: '换一张', run: async () => { const card = await rollCard(); if (card) showCardPreview(card); } },
       { label: '用它开始游戏', run: () => { const card = cardPreview; exitCardPreview(); startWithCard(card); } }
     ];
-    const hint = make('div', 'pv-card-hint-line');
-    hint.style.left = panelBox.leftPct + '%';
-    hint.style.top = (panelBox.topPct + 0.6) + '%';
-    hint.style.width = panelBox.widthPct + '%';
-    hint.textContent = '这是你这一局的调查员。不满意可以换一张。';
-    profileDynamic.append(hint);
     const w = 31, h = w * (388 / 1049) * (9 / 16) * (16 / 9) * (1152 / 2048);   // 按钮素材 1049×388，等比
     actions.forEach((action, i) => {
       const btn = make('button', 'pv-layer pv-btn pv-shadow pv-card-action');
       btn.type = 'button';
       btn.style.left = (panelBox.leftPct + panelBox.widthPct / 2 + (i === 0 ? -w - 1.5 : 1.5)) + '%';
-      btn.style.top = (panelBox.topPct + 4.2) + '%';
+      btn.style.top = (panelBox.topPct + 1.6) + '%';
       btn.style.width = w + '%';
       btn.style.height = h + '%';
       btn.style.zIndex = 6;
-      btn.style.backgroundImage = 'url("' + assetUrl('settings', 'assets/frames/btn_action_blank.png') + '")';
+      btn.style.backgroundImage = 'url("' + assetUrl('settings', 'assets/frames/btn_action_blank.webp') + '")';
       const label = make('span', 'pv-card-action-label');
       label.textContent = action.label;
       btn.append(label);
@@ -1445,7 +1587,7 @@
     for (const id of Object.keys(header.textSlots)) {
       const slot = header.textSlots[id];
       // 真实姓名/职业常比 spec 占位长（「陈旧」两字）：这些槽适当加宽防截断
-      const widen = { characterName: 18, jobValueText: 16, factionValueText: 16, statusValueText: 12 };
+      const widen = { characterName: 18, jobValueText: 16, factionValueText: 16, statusValueText: 20 };
       const slotBox = widen[id] ? Object.assign({}, slot, { widthPct: widen[id] }) : slot;
       profileSlots[id] = text(headerHost, slotBox, {
         fontSizePx: PROFILE_HEADER_FONT[id] || 30,
@@ -1462,7 +1604,7 @@
     // profile 文本一律由本文件管理（真实数据），杜绝错位覆写。
     const tabHost = make('div', 'pv-group');
     profileView.append(tabHost);
-    // 底图上五张页签纸片的实测上下沿（%，从 user_base_yellow.png 量出）。spec 的框按等距排，
+    // 底图上五张页签纸片的实测上下沿（%，从 user_base_yellow.webp 量出）。spec 的框按等距排，
     // 越往下越偏离纸片（线索/信息偏上约 1%），这里按实测纸片重新居中光效、图标与文字。
     const TAB_PAPER = { overview: [15.53, 21.92], skills: [24.37, 31.05], inventory: [32.76, 39.55],
       clues: [41.55, 48.93], info: [50.78, 57.47] };
@@ -1528,8 +1670,17 @@
     };
     setSlot('characterName', player.name);
     setSlot('jobValueText', player.profession_name || player.profession);
-    setSlot('factionValueText', '调查者');
-    setSlot('statusValueText', deriveProfileStatus(player));
+    if (cardPreview) {
+      setSlot('factionTagText', '年龄');
+      setSlot('factionValueText', [cardPreview.age ? cardPreview.age + ' 岁' : '', cardPreview.sex].filter(Boolean).join(' · '));
+      setSlot('statusTagText', '出身');
+      setSlot('statusValueText', cardPreview.birthplace || cardPreview.residence || '—');
+    } else {
+      setSlot('factionTagText', '阵营');
+      setSlot('statusTagText', '状态');
+      setSlot('factionValueText', '调查者');
+      setSlot('statusValueText', deriveProfileStatus(player));
+    }
     const bio = player.background && player.background.personal_description;
     setSlot('introBio', bio);
   }
@@ -1630,7 +1781,7 @@
   function iconFor(rules, name, prefix) {
     const text = String(name || '');
     const hit = rules.find(([key]) => text.includes(key));
-    return 'assets/' + (prefix === 'skill' ? 'skills/skill_' : 'items/item_') + (hit ? hit[1] : 'generic') + '.png';
+    return 'assets/' + (prefix === 'skill' ? 'skills/skill_' : 'items/item_') + (hit ? hit[1] : 'generic') + '.webp';
   }
   function skillIconUrl(name) { return assetUrl('profile', iconFor(SKILL_ICON_RULES, name, 'skill')); }
   function itemIconUrl(name) { return assetUrl('profile', iconFor(ITEM_ICON_RULES, name, 'item')); }
@@ -1649,6 +1800,11 @@
       player.inventory.length
         ? player.inventory.forEach((item) => lines.push(String(item)))
         : lines.push('（没有持有物品）');
+    } else if (tab === 'clues' && cardPreview) {
+      BG_LABELS.forEach(([key, label]) => {
+        const v = cardPreview.background && cardPreview.background[key];
+        if (v) lines.push(label + '：' + v);
+      });
     } else if (tab === 'clues' && state && state.world_state && Array.isArray(state.world_state.clues_found)) {
       state.world_state.clues_found.length
         ? state.world_state.clues_found.forEach((clue) => lines.push(String(clue)))
@@ -1659,20 +1815,29 @@
         ? profileState.map_data.locations[location] : null;
       const hereName = locEntry && locEntry.display_name && locEntry.display_name !== '?'
         ? locEntry.display_name : (location || '');
+      const card = cardPreview || {};
       [
         ['姓名', player.name],
+        ['性别', card.sex || player.sex],
+        ['年龄', card.age || player.age],
         ['职业', player.profession_name || player.profession],
-        ['年龄', player.age],
-        ['状态', deriveProfileStatus(player)],
-        ['地点', hereName]
+        ['年代', ERA_NAMES[card.era] || card.era_custom || ''],
+        ['出生地', card.birthplace || player.birthplace],
+        ['居住地', card.residence || player.residence],
+        ['状态', cardPreview ? '' : deriveProfileStatus(player)],
+        ['地点', cardPreview ? '' : hereName]
       ].forEach(([label, value]) => {
         if (value !== undefined && value !== null && String(value).trim()) lines.push(label + '：' + value);
       });
+      const attrs = (cardPreview && cardPreview.attributes) || player.attributes || {};
+      const attrLine = ATTR_ORDER.filter(([k]) => attrs[k]).map(([k, n]) => n + ' ' + attrs[k]).join('　');
+      if (attrLine) lines.push('属性：' + attrLine);
     }
     return lines;
   }
 
   function tabLabelOf(id) {
+    if (id === 'clues' && cardPreview) return '背景';
     const found = specs.profile.navigationTabs.find((tab) => tab.id === id);
     return found ? found.label : '';
   }
@@ -1704,8 +1869,15 @@
     const clues = state && state.world_state && Array.isArray(state.world_state.clues_found)
       ? state.world_state.clues_found.filter((item) => typeof item === 'string' && item) : [];
 
-    for (const panel of spec.tabViews.overview.panels) {
-      if (cardPreview && panel.id === 'clues_preview') { renderCardActions(panel.panelFrame); continue; }
+    let panels = spec.tabViews.overview.panels;
+    if (cardPreview) {
+      // 角色卡：属性（八项 + 衍生）→ 主要技能 → 持有物 → 操作钮
+      renderCardAttributes(spec, cardPreview);
+      const byId = Object.fromEntries(panels.map((p) => [p.id, p]));
+      panels = [shiftDeep(byId.main_skills, 6.7), shiftDeep(byId.inventory_preview, 6.8)];
+      renderCardActions({ leftPct: 20.4, topPct: 75.6, widthPct: 72.3, heightPct: 9 });
+    }
+    for (const panel of panels) {
       panelLayer(profileDynamic, panel.panelFrame.asset, panel.panelFrame, { zIndex: panel.panelFrame.zIndex, canvas: spec.canvas });
       layer(profileDynamic, 'profile', panel.sectionRibbon.asset, panel.sectionRibbon, { zIndex: panel.sectionRibbon.zIndex });
       text(profileDynamic, panel.sectionTitleSlot, {
@@ -1917,20 +2089,46 @@
     btnContent.set(btn, list);
     return list;
   }
-  function setBtnState(btn, cls, on) {
-    if (on && btn.disabled) return;
-    btn.classList.toggle(cls, on);
-    contentOf(btn).forEach((el) => el.classList.toggle(cls, on));
+  // 统一按钮反馈：所有可点的东西（主页卡片、弹窗按钮、设置开关、游戏页右上图标、
+  // 发送钮、地图节点）都走同一套 is-hover / is-press 状态，样式见 pages.css「按钮动效」
+  const BTN_SELECTOR = '.pv-btn, .header-icon, #send-button, #map-inner .node, .pv-card-btn, .pv-api-btn';
+  function feedbackTarget(btn) {
+    // 右上角图标是羊皮小牌上的一张图：让整块牌子动（图标是它的子元素，会跟着走）
+    return btn.classList.contains('header-icon') && btn.parentElement ? btn.parentElement : btn;
   }
-  screen.addEventListener('pointerover', (e) => { const b = e.target.closest && e.target.closest('.pv-btn'); if (b) setBtnState(b, 'is-hover', true); });
+  function setBtnState(btn, cls, on) {
+    if (on && (btn.disabled || btn.classList.contains('unreachable') || btn.getAttribute('aria-disabled') === 'true' && !btn.classList.contains('pv-btn'))) return;
+    const target = feedbackTarget(btn);
+    target.classList.add('fx-btn');
+    target.classList.toggle(cls, on);
+    if (btn.classList.contains('pv-btn')) contentOf(btn).forEach((el) => el.classList.toggle(cls, on));
+  }
+  const closestBtn = (node) => (node && node.closest ? node.closest(BTN_SELECTOR) : null);
+  screen.addEventListener('pointerover', (e) => { const b = closestBtn(e.target); if (b && e.pointerType !== 'touch') setBtnState(b, 'is-hover', true); });
   screen.addEventListener('pointerout', (e) => {
-    const b = e.target.closest && e.target.closest('.pv-btn');
+    const b = closestBtn(e.target);
     if (b && !b.contains(e.relatedTarget)) { setBtnState(b, 'is-hover', false); setBtnState(b, 'is-press', false); }
   });
-  screen.addEventListener('pointerdown', (e) => { const b = e.target.closest && e.target.closest('.pv-btn'); if (b) setBtnState(b, 'is-press', true); });
+  screen.addEventListener('pointerdown', (e) => { const b = closestBtn(e.target); if (b) setBtnState(b, 'is-press', true); });
   ['pointerup', 'pointercancel'].forEach((type) => screen.addEventListener(type, () => {
     screen.querySelectorAll('.is-press').forEach((el) => el.classList.remove('is-press'));
+    if (type === 'pointerup') screen.querySelectorAll('.is-hover').forEach((el) => {
+      // 触屏没有悬停：按完就清掉
+      if (!matchMedia('(hover: hover)').matches) el.classList.remove('is-hover');
+    });
   }));
+
+  // 主页入场：卡片从黑暗里依次浮现（每次回到主页都重播）
+  function playHomeEntrance() {
+    const groups = Array.from(homeView.querySelectorAll(':scope > .pv-group'));
+    groups.forEach((g, i) => {
+      g.classList.remove('fx-enter');
+      g.style.setProperty('--fx-i', i);
+      void g.offsetWidth;
+      g.classList.add('fx-enter');
+    });
+  }
+  window.addEventListener('tcoai:revealed', playHomeEntrance);
 
   // 图标 + 文字整体居中：量出文字真实宽度，与图标并排后放到按钮正中
   function centerButtonContent(btn) {

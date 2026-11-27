@@ -110,7 +110,7 @@ const buttons={};
 for(const [key,room] of locations){
  const node=document.createElement('button');node.type='button';node.className='component node';
  const size=model['node-1'].target.local;
- Object.assign(node.style,{left:dpx(points[key].x),top:dpx(points[key].y),width:dpx(size.w*MAP_W/100),height:dpx(size.h*MAP_H/100),transform:'translate(-50%,-50%)',backgroundImage:'url("assets/node-circle.png")'});
+ Object.assign(node.style,{left:dpx(points[key].x),top:dpx(points[key].y),width:dpx(size.w*MAP_W/100),height:dpx(size.h*MAP_H/100),transform:'translate(-50%,-50%)',backgroundImage:'url("assets/node-circle.webp")'});
  node.addEventListener('click',()=>{
   if(!reachable(key))return;
   graph.current_location=key;room.visited=true;render();

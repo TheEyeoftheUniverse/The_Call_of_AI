@@ -26,7 +26,7 @@
   // 外框是金棕色系（G 约为 R 的 0.7–0.85），把 G 压到 R×0.86 以内：绿/黄绿光变回金色，正常颜色基本不变。
   const FRAG = 'precision mediump float;varying vec2 v;uniform sampler2D t;void main(){vec3 c=texture2D(t,vec2(v.x*0.5,v.y)).rgb;float a=texture2D(t,vec2(0.5+v.x*0.5,v.y)).r;c.g=min(c.g,max(c.r*0.86,c.b));gl_FragColor=vec4(c,a);}';
 
-  // 视频与静态外框（assets/outer-frame-video.png，取自 frame-waiting 首帧）之间用透明度过渡，避免起停跳变
+  // 视频与静态外框（assets/outer-frame-video.webp，取自 frame-waiting 首帧）之间用透明度过渡，避免起停跳变
   const FADE_MS = 450;
 
   const BLINK_MIN = 25000;
@@ -42,6 +42,7 @@
     mode: 'idle',      // idle | waiting | blink
     fading: null,      // stop() 后淡出期间继续绘制的片名
     pendingStop: null, // stopWaiting() 后等当前一遍播完
+    hideTimer: 0,
     fadeTimer: 0,
     raf: 0,
     blinkTimer: 0,
@@ -234,6 +235,13 @@
     }
   }
 
+  // 视频完全淡入后把底下的静态外框藏起来（视频首帧就是静帧，叠着画是多余的一层）；
+  // 收尾前先把静帧放回来，再淡出视频，两者末帧/首帧一致，切换无缝
+  function staticFrame(show) {
+    const el = document.getElementById('outer-frame');
+    if (el) el.style.visibility = show ? '' : 'hidden';
+  }
+
   function play(name) {
     if (!S.booted) boot();
     if (!S.gl) return;
@@ -251,14 +259,18 @@
     S.canvas.style.display = 'block';
     void S.canvas.offsetWidth;   // 先落定 display，透明度过渡才会生效
     S.canvas.style.opacity = '1';
+    if (S.hideTimer) window.clearTimeout(S.hideTimer);
+    S.hideTimer = window.setTimeout(() => { S.hideTimer = 0; if (S.mode === name) staticFrame(false); }, FADE_MS + 30);
   }
 
   // 淡出后再停：淡出期间视频继续播放并绘制，静态外框从下面逐渐露出
   function stop() {
     const name = S.mode;
     S.mode = 'idle';
-    if (!S.canvas || (name !== 'waiting' && name !== 'blink')) { stopLoop(); return; }
+    if (!S.canvas || (name !== 'waiting' && name !== 'blink')) { staticFrame(true); stopLoop(); return; }
     S.fading = name;
+    if (S.hideTimer) { window.clearTimeout(S.hideTimer); S.hideTimer = 0; }
+    staticFrame(true);
     S.canvas.style.opacity = '0';
     if (S.fadeTimer) window.clearTimeout(S.fadeTimer);
     S.fadeTimer = window.setTimeout(() => {
@@ -280,8 +292,7 @@
     const delay = BLINK_MIN + Math.random() * (BLINK_MAX - BLINK_MIN);
     S.blinkTimer = window.setTimeout(() => {
       S.blinkTimer = 0;
-      const calm = typeof window.tcoaiReduceHorror === 'function' && window.tcoaiReduceHorror();   // 弱化恐怖：不眨眼
-      if (S.failed || isHidden() || S.mode === 'waiting' || S.broken.blink || calm) {
+      if (S.failed || isHidden() || S.mode === 'waiting' || S.broken.blink) {
         scheduleBlink();
         return;
       }
@@ -366,6 +377,21 @@
         video.addEventListener('ended', finish);
         // 兜底：ended 不触发（后台标签页等）时按剩余时长收尾
         window.setTimeout(finish, Math.max(0, (video.duration - video.currentTime) * 1000) + 600);
+      } catch (err) { /* 静默降级 */ }
+    },
+    // 恐怖演出用：空闲时立刻眨一次眼（等待动画播放中则跳过）
+    blinkNow() {
+      try {
+        if (!S.booted) boot();
+        if (S.failed || S.mode !== 'idle' || S.broken.blink) return;
+        const video = ensureVideo('blink');
+        if (!video) return;
+        const once = () => { video.removeEventListener('ended', once); if (S.mode === 'blink') stop(); };
+        video.loop = false;
+        video.addEventListener('ended', once);
+        play('blink');
+        const ms = (video.duration && isFinite(video.duration) ? video.duration * 1000 : 1200) + 400;
+        window.setTimeout(() => { if (S.mode === 'blink') stop(); }, ms);
       } catch (err) { /* 静默降级 */ }
     },
     // 诊断用（不参与渲染逻辑）

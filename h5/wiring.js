@@ -288,6 +288,9 @@
     if (Array.isArray(payload.chat_messages)) renderMessages(payload.chat_messages);
     setView('game');
     applyState(payload);
+    if (window.Horror && Array.isArray(payload.theatrical_effects) && payload.theatrical_effects.length) {
+      window.Horror.playEffects(payload.theatrical_effects, (text, kind) => appendLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text));
+    }
     // 契约：进入游戏页以 GET /state 为准（/start、/resume 的返回只作首屏预填）
     refreshState({ messages: true });
   }
@@ -320,6 +323,7 @@
       S.gameState = data.game_state;
       try { renderProfile(data.game_state); } catch (err) { /* 个人信息失败不挡页面 */ }
     }
+    if (window.Horror) window.Horror.updateScene(S.gameState, S.mapData);
     if (Array.isArray(data.chat_messages)) S.messages = data.chat_messages;
   }
   // ── 正文区（#story-copy）：消息渲染 ──────────────────────────
@@ -327,15 +331,20 @@
     return document.getElementById('story-copy');
   }
 
+  // role: 'user' | 'assistant' | 'system-echo'；返回本段里的演出 span（乱码/渐进文字）
   function appendLine(role, content) {
     const prose = proseNode();
-    if (!prose) return;
+    if (!prose) return [];
     const p = document.createElement('p');
-    p.className = role === 'user' ? 'player' : 'host';
+    p.className = role === 'user' ? 'player' : role === 'system-echo' ? 'system-echo' : 'host';
     // 不再加「你：」「主持人：」前缀：主持人已有铭牌，玩家发言靠右对齐区分
-    p.textContent = String(content === undefined || content === null ? '' : content);
+    const text = String(content === undefined || content === null ? '' : content);
+    let spans = [];
+    if (role !== 'user' && window.Horror) spans = window.Horror.renderMarked(p, text);
+    else p.textContent = text;
     prose.append(p);
     prose.scrollTop = prose.scrollHeight;
+    return spans;
   }
 
   function renderMessages(messages) {
@@ -364,7 +373,8 @@
       if (input) input.value = '';
     } else if (body.move_to) {
       const room = (S.mapData && S.mapData.locations && S.mapData.locations[body.move_to]) || null;
-      const going = '（前往' + ((room && room.display_name) || body.move_to) + '）';
+      const known = room && room.display_name && room.display_name !== '?' && room.visited !== false;
+      const going = known ? '（前往' + room.display_name + '）' : '（走向未知的房间）';
       // 点地图时输入框里有字：一并交给主持人写移动与描写；没有字则只移动、不调用模型
       const text = input ? String(input.value || '').trim() : '';
       if (text) {
@@ -377,6 +387,7 @@
     }
 
     setBusy(true);
+    S.before = window.Horror ? window.Horror.snapshot(S.gameState, S.mapData) : null;
     try {
       const res = await api('/action', { method: 'POST', body: withCustomApi(body) });
       if (!res.ok) {
@@ -425,8 +436,16 @@
       appendLine('assistant', '处理出错: ' + String(data.error));
     } else {
       const narrative = data.narrative;
+      const effects = Array.isArray(data.theatrical_effects) ? data.theatrical_effects : [];
       if (narrative !== undefined && narrative !== null && narrative !== '') {
-        appendLine('assistant', String(narrative));
+        const spans = appendLine('assistant', String(narrative));
+        if (window.Horror) {
+          window.Horror.animateSpans(spans, effects);
+          window.Horror.playEffects(effects, (text, kind) => {
+            const more = appendLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text);
+            window.Horror.animateSpans(more, effects);
+          });
+        }
       }
       if (isPlainObject(data.map_data)) {
         S.mapData = data.map_data;
@@ -435,6 +454,10 @@
       if (isPlainObject(data.game_state)) {
         S.gameState = data.game_state;
         try { renderProfile(data.game_state); } catch (err) { /* 忽略 */ }
+      }
+      if (window.Horror) {
+        window.Horror.updateScene(S.gameState, S.mapData);
+        window.Horror.onTurn(S.before, window.Horror.snapshot(S.gameState, S.mapData));
       }
       if (data.game_over) setGameOver(true);
       if (isPlainObject(data.ending_display) && data.ending_display.display_name) showEnding(data.ending_display);
@@ -547,7 +570,7 @@
     node.dataset.key = key;
     Object.assign(node.style, {
       left: point.x + 'px', top: point.y + 'px', width: size + 'px', height: size + 'px',
-      transform: 'translate(-50%,-50%)', backgroundImage: 'url("assets/node-circle.png")'
+      transform: 'translate(-50%,-50%)', backgroundImage: 'url("assets/node-circle.webp")'
     });
     node.textContent = label;
     node.setAttribute('aria-label', options.ariaLabel || label);
@@ -877,6 +900,7 @@
     S.mapData = null;
     S.save = null;
     renderMessages([]);
+    if (window.Horror) window.Horror.hideScene();
     setView('home');
     await loadHomeData();      // 回主页并刷新主页数据
   }

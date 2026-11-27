@@ -1,0 +1,306 @@
+/*
+ * horror.js —— 恐怖演出与场景插画（2026-11-28）
+ *
+ * 一、场景插画：每个地点一张手绘场景图（assets/scenes/<地点键>.webp），铺在正文区底下，
+ *    换地点时交叉淡入；危险实体被激活时，所在场景换成「激活态」插画。
+ * 二、恐怖演出：画面震动 / 持续颤抖 / 暗角脉冲 / 激活态闪现 / 手机震动 / 乱码闪烁 /
+ *    渐进文字 / 伪系统消息 / 往输入框里「替你」打字。
+ *    由 wiring.js 在回合结果落地后调用（理智、生命变化，危险实体激活，模组演出标签）。
+ * 三、弱化恐怖：所有演出照常发生，只是减弱——幅度更小、时间更短、颜色更淡、震动更轻。
+ *    手机震动另受设置里的「震动」开关控制。
+ *
+ * 全部静默降级：任何一步出错都不挡正文。
+ */
+(() => {
+  'use strict';
+
+  const screen = document.getElementById('screen');
+  if (!screen) return;
+
+  // 场景图清单（模组「门缝」）；没有图的地点不显示插画
+  const SCENES = new Set(['master_bedroom', 'second_floor_hallway', 'guest_bedroom', 'study',
+    'first_floor_hallway', 'living_room', 'kitchen', 'outside', 'basement', 'ritual_chamber',
+    'black_pit', 'emily_exit']);
+  // 危险实体激活后换用的场景图：地点键 → 激活态图
+  const ACTIVE_VARIANT = { living_room: 'living_room_active' };
+  const sceneUrl = (key) => 'assets/scenes/' + key + '.webp';
+
+  const reduced = () => typeof window.tcoaiReduceHorror === 'function' && window.tcoaiReduceHorror();
+  const k = () => (reduced() ? 0.35 : 1);   // 弱化系数
+
+  function vibrateAllowed() {
+    try {
+      const s = JSON.parse(localStorage.getItem('ui-settings') || '{}');
+      return s.vibrate !== false;
+    } catch (e) { return true; }
+  }
+
+  // ── 图层 ────────────────────────────────────────────────────
+  function el(id, className, parent) {
+    let node = document.getElementById(id);
+    if (!node) {
+      node = document.createElement('div');
+      node.id = id;
+      node.className = className;
+      node.setAttribute('aria-hidden', 'true');
+      (parent || screen).append(node);
+    }
+    return node;
+  }
+
+  // 场景插画：两层交替淡入，放在正文暗底之上、故事框之下
+  let sceneLayers = null, sceneFront = 0, sceneKey = '';
+  function ensureScene() {
+    if (sceneLayers) return sceneLayers;
+    const bg = document.getElementById('content-bg');
+    const host = el('scene-art', 'scene-art');
+    if (bg && bg.parentElement) bg.after(host);
+    host.innerHTML = '<div class="scene-layer"></div><div class="scene-layer"></div><div class="scene-shade"></div>';
+    sceneLayers = host.querySelectorAll('.scene-layer');
+    return sceneLayers;
+  }
+
+  function showScene(key) {
+    if (!key || key === sceneKey) return;
+    const layers = ensureScene();
+    sceneKey = key;
+    const url = sceneUrl(key);
+    const img = new Image();
+    img.onload = () => {
+      if (sceneKey !== key) return;
+      const next = layers[1 - sceneFront];
+      next.style.backgroundImage = 'url("' + url + '")';
+      next.classList.add('is-on');
+      layers[sceneFront].classList.remove('is-on');
+      sceneFront = 1 - sceneFront;
+    };
+    img.src = url;
+  }
+
+  function hideScene() {
+    if (!sceneLayers) return;
+    sceneKey = '';
+    sceneLayers.forEach((l) => l.classList.remove('is-on'));
+  }
+
+  // ── 状态快照：判断这一回合发生了什么 ───────────────────────────
+  function snapshot(gs, mapData) {
+    const g = gs && typeof gs === 'object' ? gs : {};
+    const p = g.player || {};
+    const ws = g.world_state || {};
+    const npcs = ws.npcs || {};
+    const active = Object.keys(npcs).filter((n) => npcs[n] && npcs[n].chase_state && npcs[n].chase_state.active);
+    const flags = ws.flags || {};
+    const warned = Object.keys(flags).filter((f) => /warning_shown$/.test(f) && flags[f]);
+    return {
+      san: typeof p.san === 'number' ? p.san : null,
+      hp: typeof p.hp === 'number' ? p.hp : null,
+      active,
+      warned,
+      loc: (mapData && mapData.current_location) || g.current_location || ''
+    };
+  }
+
+  function sceneFor(snap) {
+    if (!snap.loc) return '';
+    if (snap.active.length && ACTIVE_VARIANT[snap.loc]) return ACTIVE_VARIANT[snap.loc];
+    return SCENES.has(snap.loc) ? snap.loc : '';
+  }
+
+  // ── 基础演出 ────────────────────────────────────────────────
+  function restartClass(node, cls) {
+    node.classList.remove(cls);
+    void node.offsetWidth;
+    node.classList.add(cls);
+  }
+
+  // 画面震动：amp 为幅度（cqw），ms 为时长
+  function shake(amp, ms) {
+    screen.style.setProperty('--fx-amp', (amp * k()).toFixed(2) + 'cqw');
+    screen.style.setProperty('--fx-dur', Math.round(ms * (reduced() ? 0.6 : 1)) + 'ms');
+    restartClass(screen, 'fx-shake');
+    setTimeout(() => screen.classList.remove('fx-shake'), ms + 50);
+  }
+
+  // 持续颤抖（危险实体追逐期间）
+  function tremble(on) {
+    screen.style.setProperty('--fx-tremble', (0.18 * k()).toFixed(2) + 'cqw');
+    screen.classList.toggle('fx-tremble', !!on);
+  }
+
+  // 暗角脉冲：color = 'blood' | 'void'
+  function pulse(color, ms) {
+    const v = el('fx-vignette', 'fx-vignette');
+    v.dataset.tone = color;
+    v.style.setProperty('--fx-peak', String(reduced() ? 0.45 : 0.95));
+    v.style.setProperty('--fx-dur', ms + 'ms');
+    restartClass(v, 'is-pulse');
+  }
+
+  // 整屏闪现一张插画（激活态）
+  function flashArt(key, ms) {
+    const f = el('fx-flash', 'fx-flash');
+    f.style.backgroundImage = 'url("' + sceneUrl(key) + '")';
+    f.style.setProperty('--fx-peak', String(reduced() ? 0.5 : 1));
+    f.style.setProperty('--fx-dur', ms + 'ms');
+    restartClass(f, 'is-on');
+  }
+
+  function buzz(pattern) {
+    if (!vibrateAllowed() || !navigator.vibrate) return;
+    const p = reduced() ? pattern.slice(0, 1).map((t) => Math.round(t * 0.5)) : pattern;
+    try { navigator.vibrate(p); } catch (e) { /* 不支持就算了 */ }
+  }
+
+  function blink() {
+    try { if (window.FrameAnim && window.FrameAnim.blinkNow) window.FrameAnim.blinkNow(); } catch (e) { /* 忽略 */ }
+  }
+
+  // ── 文字演出 ────────────────────────────────────────────────
+  const GLITCH_CHARS = '̷̸̶█▓▒░¿¡‡†§¤◊∆∇≡≠⌐¬¦';
+  function glitchSpan(span) {
+    const original = span.dataset.text || span.textContent;
+    span.dataset.text = original;
+    span.classList.add('fx-glitch');
+    let n = 0;
+    const steps = reduced() ? 6 : 16;
+    const timer = setInterval(() => {
+      n += 1;
+      if (n >= steps) { clearInterval(timer); span.textContent = original; return; }
+      span.textContent = Array.from(original).map((ch) =>
+        Math.random() < (reduced() ? 0.12 : 0.3) ? GLITCH_CHARS[Math.floor(Math.random() * GLITCH_CHARS.length)] : ch).join('');
+    }, 70);
+  }
+
+  function echoSpan(span, phases) {
+    if (!phases || phases.length < 2) return;
+    let i = 0;
+    const timer = setInterval(() => {
+      i += 1;
+      span.classList.remove('fx-echo-in');
+      void span.offsetWidth;
+      span.textContent = phases[i];
+      span.classList.add('fx-echo-in');
+      if (i >= phases.length - 1) clearInterval(timer);
+    }, reduced() ? 1400 : 1000);
+  }
+
+  // 把正文里的 %%GLITCH:n%%…%%/GLITCH%% / %%ECHO:n%%…%%/ECHO%% 标记变成可动画的 span
+  const MARKER = /%%(GLITCH|ECHO):(\d+)%%([\s\S]*?)%%\/\1%%/g;
+  function renderMarked(node, text) {
+    const str = String(text == null ? '' : text);
+    let last = 0, m;
+    const spans = [];
+    MARKER.lastIndex = 0;
+    while ((m = MARKER.exec(str))) {
+      if (m.index > last) node.append(document.createTextNode(str.slice(last, m.index)));
+      const span = document.createElement('span');
+      span.className = m[1] === 'GLITCH' ? 'fx-glitch-text' : 'fx-echo-text';
+      span.textContent = m[3];
+      span.dataset.kind = m[1];
+      span.dataset.id = m[2];
+      node.append(span);
+      spans.push(span);
+      last = MARKER.lastIndex;
+    }
+    if (last < str.length) node.append(document.createTextNode(str.slice(last)));
+    return spans;
+  }
+
+  // 往输入框里一个字一个字「替你」打字
+  function injectInput(text) {
+    const input = document.getElementById('action-input');
+    if (!input || !text) return;
+    const chars = Array.from(String(text));
+    let i = 0;
+    input.classList.add('fx-possessed');
+    const timer = setInterval(() => {
+      input.value += chars[i];
+      i += 1;
+      if (i >= chars.length) {
+        clearInterval(timer);
+        setTimeout(() => input.classList.remove('fx-possessed'), 1200);
+      }
+    }, reduced() ? 90 : 55);
+    buzz([30, 40, 30, 40, 30]);
+  }
+
+  // ── 对外：一回合结果落地后的总入口 ───────────────────────────
+  // appendLine(role, text, cls) 由 wiring 提供，用来追加段落
+  function playEffects(effects, appendParagraph) {
+    (Array.isArray(effects) ? effects : []).forEach((eff) => {
+      if (!eff || typeof eff !== 'object') return;
+      if (eff.type === 'paragraph') {
+        setTimeout(() => appendParagraph(eff.content, 'host'), eff.delay_ms || 1200);
+      } else if (eff.type === 'system_echo') {
+        setTimeout(() => { appendParagraph(eff.content, 'system-echo'); shake(0.35, 260); buzz([25]); }, 700);
+      } else if (eff.type === 'inject_input') {
+        setTimeout(() => injectInput(eff.content), 900);
+      }
+    });
+  }
+
+  function animateSpans(spans, effects) {
+    const echoes = {};
+    (Array.isArray(effects) ? effects : []).forEach((e) => { if (e && e.type === 'echo_text') echoes[e.inline_id] = e.phases; });
+    spans.forEach((span, i) => {
+      if (span.dataset.kind === 'GLITCH') setTimeout(() => glitchSpan(span), 250 + i * 120);
+      else echoSpan(span, echoes[span.dataset.id]);
+    });
+    if (spans.some((s) => s.dataset.kind === 'GLITCH')) { shake(0.3, 300); buzz([20, 30, 20]); }
+  }
+
+  // 比较回合前后状态，决定演出
+  function onTurn(prev, next) {
+    if (!prev || !next) return;
+    const newlyActive = next.active.filter((n) => prev.active.indexOf(n) < 0);
+    const newlyWarned = next.warned.filter((f) => prev.warned.indexOf(f) < 0);
+    if (newlyActive.length || newlyWarned.length) {
+      // 危险实体首次惊动 / 激活：最强的一次演出
+      const art = ACTIVE_VARIANT[next.loc] || ACTIVE_VARIANT[prev.loc] || Object.values(ACTIVE_VARIANT)[0];
+      if (art) flashArt(art, 2600);
+      shake(1.6, 1100);
+      pulse('blood', 2200);
+      buzz([90, 60, 220, 80, 420]);
+      setTimeout(blink, 500);
+    } else {
+      const sanLoss = prev.san !== null && next.san !== null ? prev.san - next.san : 0;
+      const hpLoss = prev.hp !== null && next.hp !== null ? prev.hp - next.hp : 0;
+      if (sanLoss > 0) {
+        shake(0.45 + Math.min(sanLoss, 8) * 0.12, 520 + sanLoss * 40);
+        pulse('void', 1400 + sanLoss * 80);
+        buzz([40, 50, 90]);
+        if (sanLoss >= 5) setTimeout(blink, 300);
+      }
+      if (hpLoss > 0) {
+        shake(0.7 + Math.min(hpLoss, 5) * 0.15, 600);
+        pulse('blood', 1200);
+        buzz([160]);
+      }
+    }
+    tremble(next.active.length > 0);
+  }
+
+  window.Horror = {
+    snapshot,
+    onTurn,
+    renderMarked,
+    animateSpans,
+    playEffects,
+    updateScene(gs, mapData) {
+      try {
+        const snap = snapshot(gs, mapData);
+        const key = sceneFor(snap);
+        if (key) showScene(key); else hideScene();
+        tremble(snap.active.length > 0);
+      } catch (e) { /* 忽略 */ }
+    },
+    hideScene,
+    // 手动调试用
+    test(kind) {
+      if (kind === 'threat') onTurn({ san: 50, hp: 10, active: [], warned: [], loc: 'living_room' }, { san: 50, hp: 10, active: ['管家'], warned: [], loc: 'living_room' });
+      else if (kind === 'san') onTurn({ san: 50, hp: 10, active: [], warned: [], loc: '' }, { san: 44, hp: 10, active: [], warned: [], loc: '' });
+      else if (kind === 'hp') onTurn({ san: 50, hp: 10, active: [], warned: [], loc: '' }, { san: 50, hp: 7, active: [], warned: [], loc: '' });
+    }
+  };
+})();

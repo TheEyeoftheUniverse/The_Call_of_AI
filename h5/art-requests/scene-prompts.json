@@ -1,0 +1,54 @@
+{
+ "master_bedroom": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. An old dim bedroom seen from the doorway: a messy unmade bed, a cracked standing mirror beside a wardrobe, a few folded newspaper clippings on the nightstand, a tall window showing an endless empty grey plain outside under a starless sky. Stale, oppressive air."
+ ],
+ "second_floor_hallway": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A long narrow upstairs hallway of an old house: creaking wooden floorboards, yellowed peeling wallpaper, three closed doors along the walls, faint light leaking from under one door, a staircase descending at the far end into darkness."
+ ],
+ "guest_bedroom": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. An ordinary small guest bedroom lit by a single weak lamp. A wary young woman around thirty with short dark hair, wearing a dark long coat, stands near the bed holding a flashlight low, watching the viewer coldly and cautiously. Simple furniture, drawn curtains."
+ ],
+ "study": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A cramped study crammed with books and stacked papers, a desk covered in scattered notes and handwritten manuscripts, ink bottles, a faint wisp of smoke and scorched paper edges hinting at something burnt. Dim desk lamp."
+ ],
+ "first_floor_hallway": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A wider ground-floor hallway, unnervingly silent. Open archways on both sides lead to a living room and a kitchen. At the far end the front door is completely barricaded with piled furniture, crates and junk, as if blocking something outside."
+ ],
+ "living_room": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A spacious dusty living room with sheeted old furniture and an antique telephone on a coffee table. A tall figure in an old-fashioned butler's tailcoat stands with its back to the viewer, motionless, facing the telephone. IMPORTANT: the figure's head and neck are never visible - they are lost completely in black shadow above the shoulders. Stagnant, frozen air."
+ ],
+ "living_room_active": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. The same dusty living room with an antique telephone on a coffee table, now in terror: the tall figure in an old-fashioned butler's tailcoat has begun to turn, its spine bent at an impossible angle in the middle like a snapped bamboo joint, one arm hanging too long, body contorted unnaturally toward the viewer. IMPORTANT: its head and neck are never visible - swallowed by pure black shadow and smeared darkness above the shoulders. Faint blood-red light, motion smear, dread."
+ ],
+ "kitchen": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A very old kitchen: dust-covered cupboards and crockery, a yellowed calendar on the wall, and in the corner an open hatch with stairs leading down into a black basement. No door between it and the hallway."
+ ],
+ "outside": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. Stepping out of the back door of an old house onto an endless flat grey plain stretching to the horizon: no road, no landmark, no sun or moon, colorless uniform grey ground and sky, utterly still and empty."
+ ],
+ "basement": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A cold damp basement crowded with old furniture and junk covered in mildew, a steep stair opening leading up to a lit kitchen hatch, a hidden door barely visible in the shadows of the back wall."
+ ],
+ "ritual_chamber": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A hidden ritual chamber: a complex summoning circle drawn on the floor, thick ropes stretched from four directions binding a talisman-covered rug at the center, dark red stains on the ground, guttering candles, nauseating atmosphere."
+ ],
+ "black_pit": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. In a ruined ritual chamber the floor has collapsed into a perfectly round hole of absolute black that swallows all light, burnt remains of a rug around its edge, no bottom visible, no glow, the darkness looks like a torn gap in reality."
+ ],
+ "emily_exit": [
+  "ref_scene.png",
+  "Style: match the reference image exactly - hand-drawn dark illustration, ink linework with muted watercolor washes on aged paper, heavy shadows and candle-dim light, 1920s Lovecraftian horror mood, desaturated sepia, umber and ash-grey palette, painterly and grainy, no text, no letters, no frame, no border, no UI. Square composition, the scene fills the whole image. A spot in a dim basement marked with hurried chalk arrows and a scrawled circle, where another perfectly round hole of absolute black swallows all light, an exit to somewhere else. A dropped flashlight lies beside it."
+ ]
+}

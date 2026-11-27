@@ -26,7 +26,7 @@
       "topPct": 0.0,
       "widthPct": 100.0,
       "heightPct": 100.0,
-      "asset": "assets/frames/user_base_yellow.png",
+      "asset": "assets/frames/user_base_yellow.webp",
       "zIndex": 1
     }
   },
@@ -41,7 +41,7 @@
         "topPct": 12.451,
         "widthPct": 21.007,
         "heightPct": 11.719,
-        "asset": "assets/decor/decor_magic_circle.png",
+        "asset": "assets/decor/decor_magic_circle.webp",
         "opacity": 0.72,
         "zIndex": 2
       },
@@ -54,7 +54,7 @@
         "topPct": 21.729,
         "widthPct": 20.486,
         "heightPct": 7.324,
-        "asset": "assets/decor/decor_church.png",
+        "asset": "assets/decor/decor_church.webp",
         "opacity": 0.7,
         "zIndex": 2
       }
@@ -82,7 +82,7 @@
         "topPct": 7.227,
         "widthPct": 9.896,
         "heightPct": 5.371,
-        "asset": "assets/frames/btn_close_blank.png",
+        "asset": "assets/frames/btn_close_blank.webp",
         "id": "close_btn_bg",
         "zIndex": 3
       },
@@ -121,7 +121,7 @@
         "topPct": 18.799,
         "widthPct": 9.375,
         "heightPct": 1.953,
-        "asset": "assets/frames/tag_label.png",
+        "asset": "assets/frames/tag_label.webp",
         "id": "tag_job",
         "zIndex": 3
       },
@@ -134,7 +134,7 @@
         "topPct": 21.289,
         "widthPct": 9.375,
         "heightPct": 1.953,
-        "asset": "assets/frames/tag_label.png",
+        "asset": "assets/frames/tag_label.webp",
         "id": "tag_faction",
         "zIndex": 3
       },
@@ -147,7 +147,7 @@
         "topPct": 23.779,
         "widthPct": 9.375,
         "heightPct": 1.953,
-        "asset": "assets/frames/tag_label.png",
+        "asset": "assets/frames/tag_label.webp",
         "id": "tag_status",
         "zIndex": 3
       },
@@ -333,8 +333,8 @@
         "topPct": 14.355,
         "widthPct": 15.451,
         "heightPct": 8.105,
-        "asset": "assets/tabs/tab_glow_mask_rgba.png",
-        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+        "asset": "assets/tabs/tab_glow_mask_rgba.webp",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.webp"
       }
     },
     {
@@ -393,8 +393,8 @@
         "topPct": 23.047,
         "widthPct": 15.451,
         "heightPct": 8.105,
-        "asset": "assets/tabs/tab_glow_mask_rgba.png",
-        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+        "asset": "assets/tabs/tab_glow_mask_rgba.webp",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.webp"
       }
     },
     {
@@ -453,8 +453,8 @@
         "topPct": 31.641,
         "widthPct": 15.451,
         "heightPct": 8.105,
-        "asset": "assets/tabs/tab_glow_mask_rgba.png",
-        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+        "asset": "assets/tabs/tab_glow_mask_rgba.webp",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.webp"
       }
     },
     {
@@ -513,8 +513,8 @@
         "topPct": 40.332,
         "widthPct": 15.451,
         "heightPct": 8.105,
-        "asset": "assets/tabs/tab_glow_mask_rgba.png",
-        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+        "asset": "assets/tabs/tab_glow_mask_rgba.webp",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.webp"
       }
     },
     {
@@ -573,8 +573,8 @@
         "topPct": 49.023,
         "widthPct": 15.451,
         "heightPct": 8.105,
-        "asset": "assets/tabs/tab_glow_mask_rgba.png",
-        "additiveAsset": "assets/tabs/tab_glow_mask_black.png"
+        "asset": "assets/tabs/tab_glow_mask_rgba.webp",
+        "additiveAsset": "assets/tabs/tab_glow_mask_black.webp"
       }
     }
   ],
@@ -603,7 +603,7 @@
             "topPct": 36.523,
             "widthPct": 72.309,
             "heightPct": 7.227,
-            "asset": "assets/frames/panel_core.png",
+            "asset": "assets/frames/panel_core.webp",
             "zIndex": 2
           },
           "sectionRibbon": {
@@ -615,7 +615,7 @@
             "topPct": 35.156,
             "widthPct": 22.396,
             "heightPct": 3.027,
-            "asset": "assets/frames/ribbon_section.png",
+            "asset": "assets/frames/ribbon_section.webp",
             "zIndex": 3
           },
           "sectionTitleSlot": {
@@ -747,7 +747,7 @@
             "topPct": 45.898,
             "widthPct": 72.309,
             "heightPct": 11.426,
-            "asset": "assets/frames/panel_skills.png",
+            "asset": "assets/frames/panel_skills.webp",
             "zIndex": 2
           },
           "sectionRibbon": {
@@ -759,7 +759,7 @@
             "topPct": 44.531,
             "widthPct": 22.396,
             "heightPct": 3.027,
-            "asset": "assets/frames/ribbon_section.png",
+            "asset": "assets/frames/ribbon_section.webp",
             "zIndex": 3
           },
           "sectionTitleSlot": {
@@ -924,7 +924,7 @@
             "topPct": 59.375,
             "widthPct": 72.309,
             "heightPct": 10.449,
-            "asset": "assets/frames/panel_inventory.png",
+            "asset": "assets/frames/panel_inventory.webp",
             "zIndex": 2
           },
           "sectionRibbon": {
@@ -936,7 +936,7 @@
             "topPct": 58.008,
             "widthPct": 22.396,
             "heightPct": 3.027,
-            "asset": "assets/frames/ribbon_section.png",
+            "asset": "assets/frames/ribbon_section.webp",
             "zIndex": 3
           },
           "sectionTitleSlot": {
@@ -997,7 +997,7 @@
                 "topPct": 62.109,
                 "widthPct": 9.549,
                 "heightPct": 5.518,
-                "asset": "assets/items/item_notebook.png",
+                "asset": "assets/items/item_notebook.webp",
                 "zIndex": 4
               }
             },
@@ -1024,7 +1024,7 @@
                 "topPct": 62.012,
                 "widthPct": 7.552,
                 "heightPct": 5.615,
-                "asset": "assets/items/item_watch.png",
+                "asset": "assets/items/item_watch.webp",
                 "zIndex": 4
               }
             },
@@ -1051,7 +1051,7 @@
                 "topPct": 62.695,
                 "widthPct": 9.549,
                 "heightPct": 4.297,
-                "asset": "assets/items/item_flashlight.png",
+                "asset": "assets/items/item_flashlight.webp",
                 "zIndex": 4
               }
             },
@@ -1078,7 +1078,7 @@
                 "topPct": 62.109,
                 "widthPct": 4.601,
                 "heightPct": 5.469,
-                "asset": "assets/items/item_bottle.png",
+                "asset": "assets/items/item_bottle.webp",
                 "zIndex": 4
               }
             }
@@ -1095,7 +1095,7 @@
             "topPct": 71.875,
             "widthPct": 72.309,
             "heightPct": 12.891,
-            "asset": "assets/frames/panel_clues.png",
+            "asset": "assets/frames/panel_clues.webp",
             "zIndex": 2
           },
           "sectionRibbon": {
@@ -1107,7 +1107,7 @@
             "topPct": 70.508,
             "widthPct": 22.396,
             "heightPct": 3.027,
-            "asset": "assets/frames/ribbon_section.png",
+            "asset": "assets/frames/ribbon_section.webp",
             "zIndex": 3
           },
           "sectionTitleSlot": {
@@ -1237,7 +1237,7 @@
         "topPct": 36.523,
         "widthPct": 72.309,
         "heightPct": 48.242,
-        "asset": "assets/frames/panel_large.png",
+        "asset": "assets/frames/panel_large.webp",
         "zIndex": 2
       },
       "sectionRibbon": {
@@ -1249,7 +1249,7 @@
         "topPct": 35.156,
         "widthPct": 24.826,
         "heightPct": 3.32,
-        "asset": "assets/frames/ribbon_section.png",
+        "asset": "assets/frames/ribbon_section.webp",
         "zIndex": 3
       },
       "sectionTitleSlot": {

@@ -25,7 +25,7 @@
   "layers": [
     {
       "id": "modal_base",
-      "asset": "assets/frames/settings_base_calibrated.png",
+      "asset": "assets/frames/settings_base_calibrated.webp",
       "zIndex": 0,
       "x": 0,
       "y": 0,
@@ -51,7 +51,7 @@
     },
     {
       "id": "ribbon_settings_title",
-      "asset": "assets/frames/ribbon_settings_title.png",
+      "asset": "assets/frames/ribbon_settings_title.webp",
       "zIndex": 2,
       "shadow": true,
       "x": 330,
@@ -91,7 +91,7 @@
     },
     {
       "id": "btn_close_settings",
-      "asset": "assets/frames/btn_close_settings.png",
+      "asset": "assets/frames/btn_close_settings.webp",
       "zIndex": 4,
       "shadow": true,
       "x": 1174,
@@ -312,7 +312,7 @@
     },
     {
       "id": "btn_restart_bg",
-      "asset": "assets/frames/btn_action_blank.png",
+      "asset": "assets/frames/btn_action_blank.webp",
       "zIndex": 3,
       "interactive": true,
       "shadow": true,
@@ -340,7 +340,7 @@
     },
     {
       "id": "btn_home_bg",
-      "asset": "assets/frames/btn_action_blank.png",
+      "asset": "assets/frames/btn_action_blank.webp",
       "zIndex": 3,
       "interactive": true,
       "shadow": true,

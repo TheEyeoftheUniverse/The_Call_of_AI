@@ -128,3 +128,13 @@ One single icon centered on a perfectly flat solid parchment colour #C9A777 back
 
 - 游戏页右上角三个图标太黑：先由代码后处理调色，效果不行再重出。
 - 发送按钮的黑边：先从现有素材里抠出来。
+
+---
+
+## 4. 场景插画（2026-11-28 已完成）
+
+每个地点一张手绘、偏暗的场景图，NPC（艾米莉，次卧）与危险实体（管家，客厅）画在各自场景里；客厅另有一张「激活态」，管家被惊动或开始追逐时使用。管家的头颈始终隐没在黑影里，不画出脸（模组设定：与之对视即疯狂）。
+
+- 交付：`h5/assets/scenes/<地点键>.webp`，激活态 `living_room_active.webp`
+- 提示词：`scene-prompts.json`（风格参考为主页背景图下半部）
+- 接入：`h5/horror.js`（`SCENES` 清单与 `ACTIVE_VARIANT`）

@@ -64,20 +64,9 @@
 }
 /* 统一按钮反馈（需求 3）：悬停微亮 + 轻抬，按下轻缩 + 微暗；阴影随之收紧。
    只动 filter/transform/box-shadow，不动布局。克苏鲁羊皮纸风：克制、无发光。 */
-.pv-btn:hover {
-  filter: brightness(1.08) drop-shadow(0 4px 8px rgba(18, 10, 4, 0.45));
-  transform: translateY(-1px);
-}
-.pv-btn:active {
-  filter: brightness(0.92);
-  transform: scale(0.97);
-  transition-duration: 120ms;
-}
+
 /* 带阴影的钮按下时阴影收紧，避免「浮空感」突变 */
-.pv-btn.pv-shadow:active,
-.pv-layer.pv-shadow.pv-btn:active {
-  filter: brightness(0.92) drop-shadow(0 2px 4px rgba(18, 10, 4, 0.5));
-}
+
 .pv-btn:disabled {
   cursor: not-allowed;
   filter: saturate(0.6) brightness(0.82);
@@ -220,7 +209,7 @@
 }
 
 /* --------------------------------------------------------- 个人信息页 */
-/* 色调校正（需求 4）：user_base_yellow.png 比 settings_base_calibrated.png 明显偏黄
+/* 色调校正（需求 4）：user_base_yellow.webp 比 settings_base_calibrated.webp 明显偏黄
    （内容区均值 HSL：36.5°/0.42/0.52 vs 30.7°/0.31/0.46）。用一层 CSS filter 把
    整页色调拉向设置弹窗的暗羊皮纸：降饱和 + 轻微压暗 + 色相回拉，不改原图。 */
 #view-profile {
@@ -528,18 +517,85 @@
 .pv-list-name { flex: 1; }
 .pv-list-value { font-weight: 700; color: #EBD5AC; }
 
-/* ── 2026-11-28：按钮联动反馈（底图 + 图标 + 文字一起动，缩放中心=按钮中心） ── */
-.pv-btn:hover, .pv-btn:active { transform: none; }
-.pv-btn, .pv-btn-content { transition: transform 170ms cubic-bezier(.3,.7,.4,1), filter 170ms ease; }
-.pv-btn.is-hover:not(:disabled) { transform: translateY(-0.5cqw); filter: brightness(1.1) drop-shadow(0 1.1cqw 1.2cqw rgba(18,10,4,.55)); }
-.pv-btn-content.is-hover { transform: translateY(-0.5cqw); }
-.pv-btn.is-press:not(:disabled) { transform: scale(0.95); filter: brightness(0.9); transition-duration: 90ms; }
-.pv-btn-content.is-press { transform: scale(0.95); transition-duration: 90ms; }
-.pv-toggle.is-hover, .pv-toggle.is-press { transform: none; }
-
 /* 角色卡模式（个人信息页同一套 UI） */
 .pv-card-hint-line { position: absolute; z-index: 5; text-align: center; font-size: 2.6cqw; letter-spacing: .08em; color: #3b2818; text-shadow: 0 1px 0 rgba(255,236,196,.4); pointer-events: none; }
 .pv-card-action { display: flex; align-items: center; justify-content: center; background-size: contain; background-repeat: no-repeat; background-position: center; }
 .pv-card-action-label { font-size: 3.1cqw; font-weight: 700; letter-spacing: .12em; color: #2b1d12; text-shadow: 0 1px 0 rgba(255,236,196,.45); pointer-events: none; }
 #view-profile.is-card-preview [data-tab="clues"], #view-profile.is-card-preview [data-glow-for="clues"] { opacity: .45; }
 .pv-settings-entry { display: flex; align-items: center; justify-content: center; }
+
+/* ── 按钮动效（2026-11-28，全游戏统一一套） ──────────────────────────
+   气质：烛火与旧纸。悬停时像有东西在纸背后亮起——暗金余烬光缓慢呼吸，
+   伴一下几不可察的抽搐；按下时纸面一沉、暗红的墨从中心洇开。
+   只用 translate / scale 独立属性，不碰组件定位用的 transform。 */
+.fx-btn, .pv-btn, .pv-btn-content, .header-icon, #send-button {
+  transition: translate 220ms cubic-bezier(.2,.8,.3,1), scale 160ms cubic-bezier(.2,.8,.3,1), filter 260ms ease;
+}
+@keyframes fx-ember {
+  0%, 100% { filter: brightness(1.07) drop-shadow(0 0 .5cqw rgba(226,160,82,.35)) drop-shadow(0 .9cqw 1.1cqw rgba(8,4,2,.55)); }
+  50%      { filter: brightness(1.15) drop-shadow(0 0 1.5cqw rgba(196,84,38,.55)) drop-shadow(0 .9cqw 1.1cqw rgba(8,4,2,.55)); }
+}
+@keyframes fx-twitch {
+  0% { rotate: 0deg; } 25% { rotate: -.6deg; } 50% { rotate: .45deg; } 75% { rotate: -.2deg; } 100% { rotate: 0deg; }
+}
+.fx-btn.is-hover, .pv-btn-content.is-hover { translate: 0 -.55cqw; }
+.fx-btn.is-hover { animation: fx-ember 2.6s ease-in-out infinite, fx-twitch .32s steps(4, end) 1; }
+.pv-btn-content.is-hover { animation: fx-twitch .32s steps(4, end) 1; }
+.fx-btn.is-press, .pv-btn-content.is-press { scale: .94; translate: 0 .1cqw; transition-duration: 80ms; }
+.fx-btn.is-press { animation: none; filter: brightness(.7) sepia(.35) drop-shadow(0 0 1.1cqw rgba(120,14,10,.75)); }
+/* 按下时暗红墨迹从中心洇开（伪元素，只加在按钮自身上） */
+.pv-btn::after, .header-icon::after {
+  content: ''; position: absolute; inset: 8%; border-radius: 40%; pointer-events: none;
+  background: radial-gradient(circle, rgba(70,6,4,.55) 0%, rgba(70,6,4,.25) 45%, transparent 70%);
+  opacity: 0; scale: .2; transition: opacity 420ms ease, scale 520ms cubic-bezier(.2,.8,.3,1);
+}
+.pv-btn.is-press::after { opacity: 1; scale: 1.05; transition-duration: 160ms, 240ms; }
+.pv-toggle::after { display: none; }
+.pv-btn:disabled, .pv-group.is-disabled .pv-btn { animation: none !important; }
+
+/* 主页入场：从黑暗里依次浮现，最后一下烛火闪烁 */
+@keyframes fx-enter {
+  0%   { opacity: 0; translate: 0 2.2cqw; filter: blur(.8cqw) brightness(.15); }
+  60%  { opacity: 1; translate: 0 0; filter: blur(0) brightness(1.18); }
+  72%  { filter: brightness(.82); }
+  84%  { filter: brightness(1.08); }
+  100% { opacity: 1; translate: 0 0; filter: none; }
+}
+#view-home > .pv-group.fx-enter { animation: fx-enter 1100ms cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(var(--fx-i, 0) * 110ms + 150ms); }
+#view-home > .pv-group.fx-enter.is-disabled { animation-name: fx-enter-dim; }
+@keyframes fx-enter-dim {
+  0% { opacity: 0; translate: 0 2.2cqw; filter: blur(.8cqw) brightness(.15); }
+  100% { opacity: .42; translate: 0 0; filter: none; }
+}
+
+/* 不在输入框里时不出现文本光标、不选中文字、不闪点击高亮 */
+#screen, #screen * { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; caret-color: transparent; }
+#screen input, #screen textarea { -webkit-user-select: text; user-select: text; caret-color: #e4bb69; }
+#screen .prose, #screen .pv-dialog-body, #screen .pv-large-inner { cursor: default; }
+#screen .prose:focus, #screen .prose:focus-visible { outline: none; }
+
+/* 角色卡：COC 属性表（4×4） */
+.pv-attr-grid { position: absolute; z-index: 5; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(4, 1fr); column-gap: 1.2cqw; pointer-events: none; }
+.pv-attr-cell { display: flex; align-items: baseline; justify-content: center; gap: .5cqw; border-bottom: 1px solid rgba(216,190,148,.14); white-space: nowrap; }
+.pv-attr-cell:nth-last-child(-n+4) { border-bottom: 0; }
+.pv-attr-name { font-size: 2.15cqw; letter-spacing: .06em; color: #c9ad80; }
+.pv-attr-value { font-size: 3cqw; font-weight: 700; color: #f0dcb2; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
+.pv-attr-sub { font-size: 1.7cqw; color: #a68b63; }
+#view-profile.is-card-preview [data-asset*="icon_pulse"]{display:none}
+
+/* 模组卡片 */
+.pv-module-overlay { position: absolute; inset: 0; z-index: 60; pointer-events: auto; animation: pv-modal-in 220ms ease-out; }
+.pv-module-overlay.is-closing { animation: pv-modal-out 200ms ease-in forwards; }
+.pv-module-scrim { position: absolute; inset: 0; background: rgba(6,4,2,.72); }
+.pv-module-card { position: absolute; inset: 0; pointer-events: none; }
+.pv-module-card > * { pointer-events: auto; }
+.pv-module-art { background-size: cover; background-position: center; filter: sepia(.3) brightness(.85); }
+.pv-module-title, .pv-module-name { font-weight: 700; letter-spacing: .2em; text-shadow: 0 1px 0 rgba(255,236,196,.45); }
+.pv-module-x { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; font-size: 3.4cqw; color: #2b1d12; }
+.pv-module-arrow { display: flex; align-items: center; justify-content: center; font-size: 9cqw; color: #3b2818; text-shadow: 0 1px 0 rgba(255,236,196,.4); }
+.pv-module-arrow:disabled { opacity: .3; filter: none; }
+.pv-module-desc { position: absolute; font-size: 2.9cqw; line-height: 1.75; letter-spacing: .05em; color: #e6d3ac; text-shadow: 0 1px 2px rgba(0,0,0,.7); font-family: 'Zhuque Fangsong','Noto Serif SC',serif; overflow: auto; }
+.pv-module-art { box-shadow: inset 0 0 2.5cqw rgba(0,0,0,.75); rotate: -1.2deg; }
+.pv-credits .pv-dialog-body p { text-align: center; margin: 0 0 .35em; font-size: 2.6cqw; line-height: 1.6; }
+.pv-credits .pv-dialog-body p:nth-child(odd) { margin-top: .5em; font-size: 2.3cqw; letter-spacing: .3em; color: #6b4a2b; }
+.pv-credits .pv-dialog-body p:last-child { margin-top: .9em; font-size: 2.1cqw; color: #7a5a3a; letter-spacing: .1em; }

@@ -13,7 +13,7 @@
     "topPct": 0.0,
     "widthPct": 100.0,
     "heightPct": 100.0,
-    "asset": "assets/bg/home_bg.png",
+    "asset": "assets/bg/home_bg.webp",
     "zIndex": 0,
     "note": "已包含标题 AI的呼唤 与暗黑羊皮纸场景背景"
   },
@@ -28,7 +28,7 @@
       "topPct": 31.579,
       "widthPct": 84.115,
       "heightPct": 10.307,
-      "asset": "assets/frames/btn_start_blank.png",
+      "asset": "assets/frames/btn_start_blank.webp",
       "zIndex": 1
     },
     "icon": {
@@ -79,7 +79,7 @@
       "topPct": 45.468,
       "widthPct": 60.026,
       "heightPct": 5.263,
-      "asset": "assets/frames/btn_continue_blank.png",
+      "asset": "assets/frames/btn_continue_blank.webp",
       "zIndex": 1
     },
     "icon": {
@@ -120,7 +120,7 @@
         "topPct": 54.678,
         "widthPct": 24.87,
         "heightPct": 6.871,
-        "asset": "assets/frames/btn_small_blank.png",
+        "asset": "assets/frames/btn_small_blank.webp",
         "zIndex": 1
       },
       "icon": {
@@ -160,7 +160,7 @@
         "topPct": 54.678,
         "widthPct": 24.87,
         "heightPct": 6.871,
-        "asset": "assets/frames/btn_small_blank.png",
+        "asset": "assets/frames/btn_small_blank.webp",
         "zIndex": 1
       },
       "icon": {
@@ -200,7 +200,7 @@
         "topPct": 54.678,
         "widthPct": 24.87,
         "heightPct": 6.871,
-        "asset": "assets/frames/btn_small_blank.png",
+        "asset": "assets/frames/btn_small_blank.webp",
         "zIndex": 1
       },
       "icon": {
@@ -240,7 +240,7 @@
         "topPct": 63.67,
         "widthPct": 24.87,
         "heightPct": 6.871,
-        "asset": "assets/frames/btn_small_blank.png",
+        "asset": "assets/frames/btn_small_blank.webp",
         "zIndex": 1
       },
       "icon": {
@@ -280,7 +280,7 @@
         "topPct": 63.67,
         "widthPct": 24.87,
         "heightPct": 6.871,
-        "asset": "assets/frames/btn_small_blank.png",
+        "asset": "assets/frames/btn_small_blank.webp",
         "zIndex": 1
       },
       "icon": {

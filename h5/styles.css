@@ -29,7 +29,6 @@ body{align-items:center;justify-content:center}
 /* 地图：按楼层铺满可见区（wiring.js renderMap） */
 #map-inner .map-world{inset:0;width:100%;height:100%;background-size:cover;background-repeat:no-repeat;transform:none}
 #map-inner .node{font-size:2.05cqw;line-height:1.05;text-align:center;word-break:keep-all;padding:0 .15em;transition:transform .15s ease,filter .15s ease}
-#map-inner .node:not(.unreachable):not(.is-current):hover{filter:brightness(1.2) drop-shadow(0 0 4px #f4ca69)}
 
 #map-inner .node.is-current{color:#fff3d2;font-weight:bold;border-radius:50%;filter:drop-shadow(0 0 4px #f4ca69) drop-shadow(0 0 10px #dba63b)}
 #map-inner .node.is-long{font-size:1.7cqw}
@@ -38,14 +37,9 @@ body{align-items:center;justify-content:center}
 #map-inner .routes line.locked{stroke:#8b5745;stroke-dasharray:2 5}
 .map-floor-badge{position:absolute;left:8%;top:62%;z-index:4;pointer-events:none;font-size:2.3cqw;letter-spacing:.25em;color:#ead3a0;text-shadow:0 1px 2px #000,0 0 6px #000}
 /* 游戏页按钮反馈（用独立的 scale 属性，不覆盖组件定位用的 transform） */
-#send-button,.header-icon{transition:scale .15s ease,filter .15s ease}
-#send-button:not(:disabled):hover{filter:brightness(1.15) drop-shadow(0 0 6px #e9c67799)}
-#send-button:not(:disabled):active,.header-icon:active{scale:.92}
-.header-icon:hover{filter:brightness(.42) drop-shadow(0 0 5px #e9c677)}
 #send-button:disabled{filter:grayscale(.4) brightness(.7)}
 #screen.wiring-waiting #send-button{animation:tcoai-wait 1.6s ease-in-out infinite}
 @keyframes tcoai-wait{50%{filter:brightness(.55) drop-shadow(0 0 8px #e9c677aa)}}
-#map-inner .node:not(.unreachable):not(.is-current):active{transform:translate(-50%,-50%);scale:.92}
 
 /* ── 2026-11-28 UI 优化 ─────────────────────────────────────────── */
 /* 字体：内置思源宋体子集（GB2312 6763 字，OFL 许可，见 assets/fonts/OFL.txt），安卓无宋体时也一致 */
@@ -75,11 +69,58 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 
 /* 右上角图标：不再压成纯黑，改成与设置页一致的深棕墨色 + 压印高光 */
 .header-icon{filter:sepia(.35) saturate(1.2) brightness(1.05) drop-shadow(0 .12cqw 0 rgba(255,232,190,.45))}
-.header-icon:hover{filter:sepia(.35) saturate(1.2) brightness(1.3) drop-shadow(0 0 .6cqw #e9c677)}
 
 /* 发送按钮：抠图后的羊皮按钮，用投影代替原来的硬边黑底 */
 #send-button{filter:drop-shadow(0 .3cqw .4cqw rgba(0,0,0,.7))}
-#send-button:not(:disabled):hover{filter:brightness(1.12) drop-shadow(0 0 .9cqw #e9c677aa)}
 #send-button:disabled{filter:grayscale(.4) brightness(.7) drop-shadow(0 .3cqw .4cqw rgba(0,0,0,.7))}
 .input{font-size:3.1cqw;letter-spacing:.04em}
 #map-nameplate{letter-spacing:.08em;font-size:3cqw !important}
+#screen .header-icon{position:absolute}
+#map-inner .node.fx-btn.is-hover{translate:0 -.35cqw}
+
+/* ── 场景插画（horror.js）：铺在正文暗底上，四周与文字区压暗，保证可读 ── */
+.scene-art{position:absolute;left:2.73%;top:28.8%;width:94.23%;height:63.73%;z-index:0;pointer-events:none;overflow:hidden}
+.scene-layer{position:absolute;inset:0;background-size:cover;background-position:center 30%;opacity:0;transition:opacity 1.4s ease;filter:sepia(.25) contrast(1.05) brightness(.9)}
+.scene-layer.is-on{opacity:.5}
+.scene-shade{position:absolute;inset:0;background:
+  radial-gradient(ellipse 75% 60% at 50% 35%,transparent 0%,rgba(14,9,5,.35) 55%,rgba(14,9,5,.9) 100%),
+  linear-gradient(to bottom,rgba(14,9,5,.15) 0%,rgba(14,9,5,.55) 30%,rgba(14,9,5,.8) 100%)}
+#screen[data-reduce-horror="1"] .scene-layer.is-on{opacity:.38}
+
+/* ── 画面震动 / 颤抖 ── */
+@keyframes fx-shake{
+  0%{translate:0 0}10%{translate:calc(var(--fx-amp)*-1) calc(var(--fx-amp)*.6)}20%{translate:var(--fx-amp) calc(var(--fx-amp)*-.8)}
+  30%{translate:calc(var(--fx-amp)*-.8) calc(var(--fx-amp)*-.4)}40%{translate:calc(var(--fx-amp)*.7) calc(var(--fx-amp)*.7)}
+  55%{translate:calc(var(--fx-amp)*-.5) calc(var(--fx-amp)*.3)}70%{translate:calc(var(--fx-amp)*.35) calc(var(--fx-amp)*-.3)}
+  85%{translate:calc(var(--fx-amp)*-.15) calc(var(--fx-amp)*.15)}100%{translate:0 0}}
+#screen.fx-shake{animation:fx-shake var(--fx-dur,600ms) cubic-bezier(.36,.07,.19,.97) both}
+@keyframes fx-tremble{0%,100%{translate:0 0}25%{translate:var(--fx-tremble) 0}50%{translate:0 calc(var(--fx-tremble)*-1)}75%{translate:calc(var(--fx-tremble)*-1) 0}}
+#screen.fx-tremble:not(.fx-shake){animation:fx-tremble 140ms steps(2,end) infinite}
+
+/* ── 暗角脉冲 ── */
+.fx-vignette{position:absolute;inset:0;z-index:1500;pointer-events:none;opacity:0}
+.fx-vignette[data-tone="blood"]{background:radial-gradient(ellipse at center,transparent 35%,rgba(110,8,6,.55) 75%,rgba(40,0,0,.92) 100%)}
+.fx-vignette[data-tone="void"]{background:radial-gradient(ellipse at center,transparent 30%,rgba(10,6,18,.6) 70%,rgba(0,0,0,.95) 100%);backdrop-filter:grayscale(.7)}
+@keyframes fx-pulse{0%{opacity:0}12%{opacity:var(--fx-peak,1)}30%{opacity:calc(var(--fx-peak,1)*.5)}45%{opacity:calc(var(--fx-peak,1)*.85)}100%{opacity:0}}
+.fx-vignette.is-pulse{animation:fx-pulse var(--fx-dur,1500ms) ease-out both}
+
+/* ── 激活态闪现：整屏猛然出现，抖两下，缓慢褪去 ── */
+.fx-flash{position:absolute;inset:0;z-index:1400;pointer-events:none;opacity:0;background-size:cover;background-position:center}
+@keyframes fx-flash{0%{opacity:0;scale:1.08;filter:brightness(2) contrast(1.4)}6%{opacity:var(--fx-peak,1);filter:brightness(1.1) contrast(1.2)}
+  12%{opacity:calc(var(--fx-peak,1)*.2)}18%{opacity:var(--fx-peak,1)}55%{opacity:calc(var(--fx-peak,1)*.9);scale:1.02}100%{opacity:0;scale:1;filter:none}}
+.fx-flash.is-on{animation:fx-flash var(--fx-dur,2400ms) ease-out both}
+
+/* ── 文字演出 ── */
+.fx-glitch-text{color:#f2d7a8;text-shadow:.15cqw 0 rgba(200,30,30,.75),-.15cqw 0 rgba(60,160,200,.5)}
+.fx-glitch-text.fx-glitch{animation:fx-jitter 90ms steps(2,end) 12}
+@keyframes fx-jitter{50%{translate:.2cqw -.1cqw}}
+.fx-echo-text{color:#e9c98f}
+.fx-echo-in{animation:fx-echo .7s ease-out}
+@keyframes fx-echo{0%{opacity:0;filter:blur(.4cqw)}100%{opacity:1;filter:none}}
+#story-copy.prose p.system-echo{font-family:ui-monospace,Menlo,monospace;font-size:2.7cqw;letter-spacing:.12em;color:#c9584a;text-shadow:0 0 .6cqw rgba(201,88,74,.55);border-left:.3cqw solid rgba(201,88,74,.5);padding-left:1.6cqw;animation:fx-echo .9s ease-out}
+.input.fx-possessed{color:#d0645a;text-shadow:0 0 .6cqw rgba(208,100,90,.6)}
+
+/* 正文字体：主持人叙述用朱雀仿宋（OFL，旧档案/排印文书质感），玩家发言用思源宋体粗体区分 */
+@font-face{font-family:'Zhuque Fangsong';src:url("assets/fonts/ZhuqueFangsong.woff2") format("woff2");font-weight:400;font-display:swap}
+#story-copy.prose{font-family:'Zhuque Fangsong','Noto Serif SC','Songti SC',serif;font-size:3.45cqw;letter-spacing:.05em}
+#story-copy.prose p.player{font-family:'Noto Serif SC','Songti SC',serif;font-size:3.15cqw}
