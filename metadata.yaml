@@ -1,6 +1,0 @@
-name: the_call_of_ai
-display_name: The Call of AI
-desc: AI 主持的 COC 跑团游戏，单次调用的一层主持人，支持数据驱动模组与可扩展机制
-version: v4.0.0
-author: TheEyeoftheUniverse
-repo: https://github.com/TheEyeoftheUniverse/The_Call_of_AI
