@@ -24,12 +24,12 @@ python h5/launcher.py
 
 | 变量 | 填写 |
 |---|---|
-| `PROVIDER_BASE_URL` | `https://trpg-api.eyeoftheuniverse.top/v1` |
-| `PROVIDER_API_KEY` | 比赛专用网关 key，向项目负责人索取（名为 `tcoai-modelscope`） |
-| `PROVIDER_MODEL` | `group/auto-relay-ds41flash` |
-| `PROVIDER_FALLBACK_MODEL` | `group/auto-prod-ds41flash` |
+| `PROVIDER_BASE_URL` | `https://<网关地址>/v1`（部署者自备的 OpenAI 兼容网关） |
+| `PROVIDER_API_KEY` | 部署者自备的网关 key，仅存于创空间 Secrets，不进仓库 |
+| `PROVIDER_MODEL` | `<主路由组名>` |
+| `PROVIDER_FALLBACK_MODEL` | `<备用路由组名>` |
 
-这个网关地址只开放 `/v1/chat/completions` 一条路径，其余路径一律返回 404。这把 key 只能调用上面两个路由组，网关侧限制为同时最多 5 个请求、每天最多 200 万 token。
+该网关只开放 `/v1/chat/completions` 一条路径，其余路径一律返回 404。这把 key 只能调用上面两个路由组，网关侧另有并发与每日用量限制。
 
 ### 魔搭登录（玩家用自己的魔搭额度）
 
