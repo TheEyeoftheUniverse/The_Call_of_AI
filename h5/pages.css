@@ -906,3 +906,7 @@
   scale: 0.96;
   filter: brightness(0.82);
 }
+
+/* 每个弹窗自成一层：后打开的弹窗（如「重新开始」确认）整体盖在先打开的设置页之上，
+   两边的内部图层不再按各自的 z-index 互相穿插 */
+.pv-modal { isolation: isolate; }
