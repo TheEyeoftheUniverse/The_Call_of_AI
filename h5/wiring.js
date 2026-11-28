@@ -101,8 +101,19 @@
     ];
   }
 
+  // BGM 追逐同步：任一 NPC 追逐激活 → 追逐曲，否则探索曲（bgm.js 内部交叉淡化）
+  function syncBgm() {
+    if (!window.Bgm) return;
+    try {
+      const npcs = (S.gameState && S.gameState.world_state && S.gameState.world_state.npcs) || {};
+      const chasing = Object.keys(npcs).some((k) => npcs[k] && npcs[k].chase_state && npcs[k].chase_state.active);
+      window.Bgm.setChase(chasing);
+    } catch (err) { /* BGM 同步失败不挡游戏 */ }
+  }
+
   function setGameOver(over) {
     S.gameOver = !!over;
+    if (over && window.Bgm) window.Bgm.end();   // 任何结局：BGM 淡出结束
     const input = document.getElementById('action-input');
     const send = document.getElementById('send-button');
     if (input) {
@@ -114,6 +125,7 @@
   }
 
   function showEnding(display) {
+    if (window.Bgm) window.Bgm.end();   // 结局/试玩结束弹窗：BGM 淡出（与 setGameOver 双保险）
     const paragraphs = [String(display.overlay_text || '本局到此结束。')];
     if (display.trial_end) {
       dialog({
@@ -373,6 +385,7 @@
       try { renderProfile(data.game_state); } catch (err) { /* 个人信息失败不挡页面 */ }
     }
     if (window.Horror) window.Horror.updateScene(S.gameState, S.mapData);
+    syncBgm();
     if (Array.isArray(data.chat_messages)) S.messages = data.chat_messages;
   }
   // ── 正文区（#story-copy）：消息渲染 ──────────────────────────
@@ -738,6 +751,7 @@
       if (window.Horror) {
         if (S.lastMove && before && S.lastMicro) window.Horror.enterMicro(S.lastMove);
         window.Horror.updateScene(S.gameState, S.mapData);
+        syncBgm();
         // 收尾拍：理智/生命、地图染红、敲门；红字没出现时在这里补糊脸
         if (before) await window.Horror.finishTurn(before, window.Horror.snapshot(S.gameState, S.mapData));
       }

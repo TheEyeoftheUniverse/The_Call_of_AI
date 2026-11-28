@@ -1042,7 +1042,7 @@
     // enabled=false（本地未配 OAuth）→ 整行隐藏。
     const oauthRow = make('div', 'pv-api-oauth-row');
     oauthRow.style.zIndex = ZOFF + 2;
-    oauthRow.style.top = '47%';
+    oauthRow.style.top = '48.5%';
     const oauthNote = make('span', 'pv-api-note');
     oauthNote.textContent = '也可以登录魔搭，用你自己的魔搭额度游玩（不限次数）。';
     oauthRow.append(oauthNote);
@@ -1086,8 +1086,8 @@
       })
       .catch(() => { oauthRow.style.display = 'none'; });
 
-    const labelUrl = label('接口地址', 34, '43.4%');
-    const labelKey = label('API Key', 34, '52.7%');
+    const labelUrl = label('接口地址', 34, '44%');
+    const labelKey = label('API Key', 34, '53%');
     const labelModel = label('模型名', 34, '62%');
 
     const field = (topPct, opt) => {
@@ -1118,9 +1118,9 @@
       return input;
     };
 
-    const urlInput = field('46.1%', { placeholder: 'https://api.deepseek.com/v1' });
-    const keyInput = field('55.4%', { password: true, eye: true, placeholder: 'sk-…' });
-    const modelInput = field('64.7%', { placeholder: 'deepseek-chat' });
+    const urlInput = field('46.6%', { placeholder: 'https://api.deepseek.com/v1' });
+    const keyInput = field('55.6%', { password: true, eye: true, placeholder: 'sk-…' });
+    const modelInput = field('64.6%', { placeholder: 'deepseek-chat' });
 
     // 回填已存配置
     const saved = customApiPrefs();
@@ -1131,13 +1131,13 @@
     }
 
     // key 安全口径：只保存在浏览器 localStorage，随行动请求转发给游戏服务器代调
-    const keyNote = label('Key 只保存在你的浏览器里；随行动发送给本游戏服务器转发给你的接口，服务器不保存。', 24, '71%', 'pv-api-note');
+    const keyNote = label('Key 只保存在你的浏览器里；随行动发送给本游戏服务器转发给你的接口，服务器不保存。', 24, '70.8%', 'pv-api-note');
     keyNote.style.height = '4%';
 
     // 反馈行与 keyNote 同槽：有反馈时暂时盖住小字，免得为一行提示硬挤版面
     const notice = make('div', 'pv-text pv-api-notice');
     notice.style.left = '27%';
-    notice.style.top = '71%';
+    notice.style.top = '70.8%';
     notice.style.width = '46%';
     notice.style.height = '3.4%';
     notice.style.zIndex = ZOFF + 2;
@@ -1187,12 +1187,12 @@
     msSelect.disabled = true;
     msSelect.append(new Option('默认模型', ''));
     msField.append(msSelect);
-    const msNote = label('用你自己的魔搭额度调用所选模型；不选则用默认模型。已保存自定义接口时，优先使用自定义接口。', 24, '66.5%', 'pv-api-note');
+    const msNote = label('用你自己的魔搭额度调用所选模型；不选则用默认模型。已保存自定义接口时，优先使用自定义接口。', 24, '66.3%', 'pv-api-note');
     msNote.style.height = '5%';
     // 反馈行与 msNote 同槽（同自定义页口径）
     const msNotice = make('div', 'pv-text pv-api-notice');
     msNotice.style.left = '27%';
-    msNotice.style.top = '66.5%';
+    msNotice.style.top = '66.3%';
     msNotice.style.width = '46%';
     msNotice.style.height = '3.4%';
     msNotice.style.zIndex = ZOFF + 2;
