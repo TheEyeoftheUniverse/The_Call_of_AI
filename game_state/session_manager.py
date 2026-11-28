@@ -810,6 +810,28 @@ class SessionManager:
                 changes = self._merge_runtime_changes(changes, {"npc_updates": {eid: update}})
         return changes
 
+    def _apply_opens_flag_on_leave(self, state: Dict[str, Any]):
+        """同伴离开自己的房间(出门或转为 follow)后,由程序补上模组声明的开门标记。"""
+        if not isinstance(state, dict):
+            return
+        module_data = state.get("module_data", {})
+        module_npcs = get_module_npcs(module_data)
+        npc_states = state.get("world_state", {}).get("npcs", {})
+        flags = state.setdefault("world_state", {}).setdefault("flags", {})
+        for npc_name, npc_cfg in module_npcs.items():
+            companion = npc_cfg.get("companion") if isinstance(npc_cfg, dict) else None
+            if not isinstance(companion, dict):
+                continue
+            flag_name = companion.get("opens_flag_on_leave")
+            if not flag_name or flags.get(flag_name):
+                continue
+            runtime = npc_states.get(npc_name) if isinstance(npc_states.get(npc_name), dict) else {}
+            home = str(npc_cfg.get("location") or "")
+            current = str(runtime.get("location") or home)
+            mode = str(runtime.get("companion_mode") or runtime.get("companion_state") or "").strip()
+            if (home and current != home) or mode == "follow":
+                flags[flag_name] = True
+
     def start_preset_task(self, session_id: str, npc_name: str, task_id: str) -> Dict[str, Any]:
         state = self.sessions.get(session_id)
         if not state:
@@ -1417,6 +1439,22 @@ class SessionManager:
             and not self._coerce_companion_flag(task.get("awaiting_exit_release"))
         )
 
+    def _is_chase_underway(self, state: Dict[str, Any], module_data: Dict[str, Any]) -> bool:
+        """任一追猎实体的 chase_state 已激活且未被卡住。"""
+        npcs = (state.get("world_state") or {}).get("npcs") or {}
+        for entity in get_configs(module_data or {}):
+            runtime = npcs.get(entity) if isinstance(npcs.get(entity), dict) else {}
+            chase = runtime.get("chase_state") if isinstance(runtime.get("chase_state"), dict) else {}
+            if chase.get("active") and chase.get("status") != "blocked":
+                return True
+        return False
+
+    def _get_split_under_chase_config(self, module_data: Dict[str, Any], npc_name: str) -> Dict[str, Any]:
+        npc = get_module_npcs(module_data or {}).get(npc_name) or {}
+        companion = npc.get("companion") if isinstance(npc, dict) else None
+        cfg = companion.get("split_under_chase") if isinstance(companion, dict) else None
+        return cfg if isinstance(cfg, dict) else {}
+
     def get_follow_companions_at_location(self, session_id: str, location_key: str) -> List[str]:
         state = self.sessions.get(session_id)
         if not state:
@@ -1608,6 +1646,17 @@ class SessionManager:
                 return text
         return str(ending.get("description") or "").strip() or get_text(state.get("module_data"), "ending_fallback")
 
+    def _get_ending_sancheck(self, state: Dict[str, Any], ending_id: str, variant: str) -> Dict[str, Any]:
+        """结局变体(或结局本身)声明的 SAN 检定配置;没有则返回空对象。"""
+        ending = self._get_ending_config(state, ending_id)
+        variants = ending.get("variants") if isinstance(ending.get("variants"), dict) else {}
+        for key in (variant, "default"):
+            cfg = (variants.get(key) or {}).get("sancheck")
+            if isinstance(cfg, dict):
+                return cfg
+        cfg = ending.get("sancheck")
+        return cfg if isinstance(cfg, dict) else {}
+
     def _current_ending(self, state: Dict[str, Any]) -> Dict[str, Any]:
         flags = state.get("world_state", {}).get("flags", {})
         if not flags.get("ending_phase"):
@@ -1659,6 +1708,19 @@ class SessionManager:
             if effects:
                 self._consume_turn_result(state, self.engine.apply_effects(state, effects))
             text = self._get_ending_text(state, ending_id, variant)
+            sancheck_cfg = self._get_ending_sancheck(state, ending_id, variant)
+            if sancheck_cfg and "pending_ending_sancheck" not in state:
+                player = state.setdefault("player", {})
+                current_san = player.get("san", 0)
+                result = coc_rules.roll_sancheck_expr(sancheck_cfg.get("spec"), current_san)
+                player["san"] = max(0, int(current_san or 0) + int(result["san_loss"] or 0))
+                state["pending_ending_sancheck"] = {
+                    "entity_name": sancheck_cfg.get("source") or "结局",
+                    "roll": result["roll"],
+                    "threshold": result["threshold"],
+                    "success": result["success"],
+                    "san_loss": result["san_loss"],
+                }
             world_flags["ending_phase"] = "triggered"
             world_flags["ending_id"] = ending_id
             world_flags["ending_variant"] = variant
@@ -2064,6 +2126,7 @@ class SessionManager:
             self.pursuit.advance(state, consume=lambda result: self._consume_turn_result(state, result, notes))
         if not self._current_ending(state):
             runtime_changes = self._merge_runtime_changes(runtime_changes, self._finalize_companion_tasks(state))
+        self._apply_opens_flag_on_leave(state)
         self._consume_turn_result(state, self.engine.emit(
             "after_state_update", state, {"round": state["round_count"], "world_changes": changes or {}},
         ), notes)
@@ -2330,10 +2393,35 @@ class SessionManager:
             ending = self._consume_turn_result(state, self.pursuit.on_player_move(state, current, target_key), effect_notes)
         first_entry_narrative = None
         if not ending:
-            for npc_data in state["world_state"].get("npcs", {}).values():
+            chase_underway = self._is_chase_underway(state, module_data)
+            for npc_name, npc_data in state["world_state"].get("npcs", {}).items():
                 if not isinstance(npc_data, dict) or not self._is_player_follow_companion(npc_data):
                     continue
+                split_cfg = self._get_split_under_chase_config(module_data, npc_name)
+                if split_cfg and chase_underway:
+                    at = str(split_cfg.get("at") or "")
+                    rooms = [k for k in (split_cfg.get("rooms") or []) if k in locations]
+                    if at and target_key == at and current != at:
+                        note = str(split_cfg.get("proposal_note") or "").strip()
+                        if note:
+                            movement_notes.append(note)
+                    elif at and current == at and target_key in rooms:
+                        other = next((k for k in rooms if k != target_key), None)
+                        if other:
+                            npc_data["companion_mode"] = "wait"
+                            npc_data["companion_state"] = "wait"
+                            npc_data["companion_task"] = {}
+                            npc_data["location"] = other
+                            note = str(split_cfg.get("split_note") or "").strip()
+                            if note:
+                                movement_notes.append(
+                                    note.replace("{player_room}", locations[target_key].get("name", target_key))
+                                    .replace("{npc_room}", locations[other].get("name", other))
+                                )
+                            continue
                 task = npc_data.get("companion_task", {})
+                if not isinstance(task, dict):
+                    task = {}
                 if max(0, int(task.get("lag", 0) or 0)) == 0:
                     npc_data["location"] = target_key
             warnings = [

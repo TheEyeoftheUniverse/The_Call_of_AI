@@ -65,6 +65,7 @@
   const GITHUB_URL = 'https://github.com/TheEyeoftheUniverse/The_Call_of_AI';
   const PROFILE_NAME_ROW_WIDTH = 33.5;       // 姓名行宽度 %（左端同 spec，右端 83.8%，给 20 字姓名留位）
   const PROFILE_SUMMARY_COLOR = 'rgba(200, 176, 136, 0.78)'; // 线索概要：暗底上的灰米黄，比线索名轻
+  const PROFILE_CLUE_ICON = 'assets/pages/profile/icons/icon_tab_clue.png'; // 线索详情暗幕用图标
   const NAME_EDIT_FIELD_MAX = { personal_description: 400, default: 40 }; // 与后端 sanitize 上限一致
   // =========================================================================
 
@@ -1264,13 +1265,13 @@
 
   // -------------------------------------------------------------------------
   // 姓名 / 背景编辑(2026-11-28)
-  // 预游戏(角色卡预览)只改本地卡;游戏中 POST /character-card/update,
-  // 用返回的 game_state 直接刷新个人信息页,并同步本地 tcoai-card。
+  // 只有开局前的角色卡预览(本地卡 tcoai-card)能改;对局中不再提供编辑入口。
+  // 保存只写 localStorage（开局前的本地卡），不再有服务端改卡分支。
   // -------------------------------------------------------------------------
   function profileEditSource() {
     if (cardPreview) return { name: cardPreview.name || '', background: cardPreview.background || {} };
     const gs = (profileState && profileState.game_state) || {};
-    // 服务端 /character-card/update 只更新 character_card（player 是开局快照）；
+    // /state 里 character_card 比 player（开局快照）更新时，以 character_card 为准；
     // 编辑弹窗回显以 character_card 为准，缺失时回落到 player。
     const card = gs.character_card;
     const src = (card && typeof card === 'object') ? card : (gs.player || {});
@@ -1281,6 +1282,7 @@
   const PROFILE_EDIT_BODY_BOX = { leftPct: 19.4, topPct: 37.4, widthPct: 61.2, heightPct: 32 };
 
   function openProfileEdit() {
+    if (!cardPreview) return;   // 对局中不允许再改角色卡：只有开局前的本地卡预览能编辑
     const src = profileEditSource();
     const fields = {};
     const frame = openDialog({
@@ -1345,26 +1347,6 @@
       renderProfileContent();
       return;
     }
-
-    api('/character-card/update', { method: 'POST', body: { name: name, background: background } })
-      .then((res) => {
-        if (!(res.ok && res.data && res.data.ok)) {
-          const payload = res.data && typeof res.data === 'object' ? res.data : {};
-          openDialog({ title: '保存失败', paragraphs: [String(payload.error || ('保存失败(HTTP ' + res.status + ')'))] });
-          return;
-        }
-        // 用服务端返回的最新 game_state 刷新个人信息页(不再多打一次 /state)
-        profileState = Object.assign({}, profileState || {}, { game_started: true, game_state: res.data.game_state });
-        const local = storedCard();   // 同步本地卡:下次从主页进角色卡也是新名字
-        if (local) {
-          local.name = name;
-          local.background = Object.assign({}, local.background, background);
-          saveCard(local);
-        }
-        closeDialog();
-        renderProfileHeader();
-        renderProfileContent();
-      });
   }
 
   // 线索一句话概要:game_state.catalog[名字].summary(后端按模组生成);没有就留空
@@ -1395,6 +1377,87 @@
     }
     parent.append(node);
     return node;
+  }
+
+  // -------------------------------------------------------------------------
+  // 线索 / 物品「点开看详情」(2026-11-28)
+  // 点击总览线索行、线索/物品分页的每一行或物品格 → 用获得时的同款暗幕展示这一条,
+  // 带 hold:不自动淡出,点任意处才关。空占位行不加标记(不可点、无按压)。
+  // wiring.js 会重写这些行(甚至换成纯 <p>),所以标记在每次 DOM 变化后重做,
+  // 点击统一委托在稳定的 profileDynamic 上,不重复绑监听。
+  // -------------------------------------------------------------------------
+  function openProfileDetail(kind, name) {
+    if (!name || !window.Acquire) return;
+    if (window.Sfx) window.Sfx.play('ui_tap');
+    window.Acquire.show([{
+      kind,
+      name,
+      summary: clueSummaryOf(name),
+      icon: kind === 'clue' ? PROFILE_CLUE_ICON : itemIconUrl(name),
+      label: kind === 'clue' ? '线索' : '物品',
+      hold: true
+    }]);
+  }
+
+  const DETAIL_PLACEHOLDER = /^(尚未发现线索|线索占位|（|\(没有)/;
+  function detailNameFrom(row, nameSelector) {
+    const nameEl = nameSelector ? row.querySelector(nameSelector) : null;
+    const name = String((nameEl || row).textContent || '').trim();
+    return name && !DETAIL_PLACEHOLDER.test(name) ? name : '';
+  }
+
+  function markDetail(node, kind, name) {
+    node.classList.add('pv-clickable');
+    if (node.dataset.detailKind !== kind) node.dataset.detailKind = kind;
+    if (node.dataset.detailName !== name) node.dataset.detailName = name;
+    if (!node.hasAttribute('role')) node.setAttribute('role', 'button');
+    const label = name + ' · 查看详情';
+    if (node.getAttribute('aria-label') !== label) node.setAttribute('aria-label', label);
+    return node;
+  }
+
+  function decorateDetailRows() {
+    if (cardPreview) return;   // 角色卡预览不提供详情
+    for (const row of profileDynamic.querySelectorAll('.pv-clue-row')) {
+      const name = detailNameFrom(row, '.pv-clue-row-name');
+      if (name) markDetail(row, 'clue', name);
+    }
+    if (activeTab === 'clues') {
+      for (const row of profileDynamic.querySelectorAll('.pv-large-inner p')) {
+        const name = detailNameFrom(row, '.pv-clue-line-name');
+        if (name) markDetail(row, 'clue', name);
+      }
+    } else if (activeTab === 'inventory') {
+      for (const row of profileDynamic.querySelectorAll('.pv-large-inner p')) {
+        const name = detailNameFrom(row, '.pv-list-name');
+        if (name) markDetail(row, 'item', name);
+      }
+    }
+    // 总览的持有物格:图与名称标签分别可点
+    for (const img of profileDynamic.querySelectorAll('.pv-item-image[role="img"]')) {
+      const name = String(img.getAttribute('aria-label') || '').trim();
+      if (name) markDetail(img, 'item', name);
+    }
+    for (const label of profileDynamic.querySelectorAll('.pv-item-label')) {
+      const name = String(label.textContent || '').trim();
+      if (name) markDetail(label, 'item', name);
+    }
+  }
+
+  function onProfileDetailClick(event) {
+    const tagged = event.target.closest('[data-detail-kind][data-detail-name]');
+    let kind = tagged ? tagged.dataset.detailKind : '';
+    let name = tagged ? tagged.dataset.detailName : '';
+    if (!tagged) {
+      // wiring 重写后的纯 <p> 没有标记:按当前标签从行文字里取名字
+      const row = event.target.closest('.pv-large-inner p');
+      if (!row) return;
+      if (activeTab === 'clues') { kind = 'clue'; name = detailNameFrom(row, '.pv-clue-line-name'); }
+      else if (activeTab === 'inventory') { kind = 'item'; name = detailNameFrom(row, '.pv-list-name'); }
+    }
+    if (!kind || !name) return;
+    event.stopPropagation();
+    openProfileDetail(kind, name);
   }
 
   // ---- COC7 角色卡经典信息（只用于展示；检定数值以服务端为准） ----
@@ -1725,9 +1788,11 @@
   // （§6 profileState，同源 cookie 会话）；接口不可达/未开局时保留 spec 占位。
   // -------------------------------------------------------------------------
   const profileDynamic = make('div', 'pv-group');
+  profileDynamic.addEventListener('click', onProfileDetailClick);
   let activeTab = 'overview';
   let profileState = null;             // 最近一次 /state（null = 用 spec 占位）
   const profileSlots = {};             // 头部文本槽 id → 文字节点
+  let profileNameRow = null;           // 姓名行节点(对局中隐藏羽毛笔、不可点)
 
   function buildProfile() {
     const spec = specs.profile;
@@ -1813,6 +1878,7 @@
       nameRow.append(quill);
     }
     nameRow.addEventListener('click', openProfileEdit);
+    profileNameRow = nameRow;
     headerHost.append(nameRow);
 
     const tabHost = make('div', 'pv-group');
@@ -1848,6 +1914,9 @@
     }
 
     profileView.append(profileDynamic);
+    // wiring.js 可能把线索 / 物品行重写成纯 <p>:DOM 一变就重新标可点,
+    // 只观察子节点增删(标记只改 class/属性),不会自激。
+    new MutationObserver(decorateDetailRows).observe(profileDynamic, { childList: true, subtree: true });
     selectTab('overview');
     refreshProfileState();
   }
@@ -1884,7 +1953,18 @@
     }
   }
 
+  // 只有开局前的角色卡预览可编辑:对局中姓名行不可点、羽毛笔隐藏、姓名在框内居中。
+  function syncNameEditMode() {
+    if (!profileNameRow) return;
+    const editable = !!cardPreview;
+    profileNameRow.classList.toggle('is-preview', editable);
+    profileNameRow.setAttribute('aria-disabled', String(!editable));
+    if (editable) profileNameRow.setAttribute('aria-label', '编辑姓名与背景');
+    else profileNameRow.removeAttribute('aria-label');
+  }
+
   function renderProfileHeader() {
+    syncNameEditMode();
     const player = profileState && profileState.game_state && profileState.game_state.player
       ? profileState.game_state.player : null;
     if (!player) {   // 无数据：恢复 spec 默认占位
@@ -1961,6 +2041,7 @@
     // 总览 = spec 的四区（数据来自 profileState，无则占位）
     if (activeTab === 'overview') {
       renderOverview(spec, canvasWidth);
+      decorateDetailRows();
       return;
     }
 
@@ -2012,6 +2093,7 @@
       inner.append(p);
     }
     profileDynamic.append(inner);
+    decorateDetailRows();
   }
 
   // 技能 / 持有物图标（2026-11-28 出图）：按名称关键字匹配，对不上的用通用图标

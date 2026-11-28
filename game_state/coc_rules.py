@@ -109,6 +109,55 @@ def roll_sancheck(spec: Any, current_san: Any) -> Dict[str, Any]:
     }
 
 
+def roll_dice_expr(expr: Any) -> int:
+    """'1d10' / '1d100' / '2' -> 实际掷出的点数;非法表达式返回 0。"""
+    text = str(expr or "").strip().lower()
+    if not text:
+        return 0
+    if "d" not in text:
+        try:
+            return max(0, int(text))
+        except ValueError:
+            return 0
+    count_text, _, sides_text = text.partition("d")
+    try:
+        count = max(1, int(count_text or 1))
+    except ValueError:
+        count = 1
+    try:
+        sides = int(sides_text)
+    except ValueError:
+        return 0
+    if sides <= 0:
+        return 0
+    return sum(random.randint(1, sides) for _ in range(count))
+
+
+def roll_sancheck_expr(spec: Any, current_san: Any) -> Dict[str, Any]:
+    """'1d10/1d100' 式 SAN 检定:成功取 / 前的掷值,失败取 / 后的掷值,损失为非正数。
+
+    兼容 '0/3' 这类整数表达式;不改变 parse_sancheck_spec / roll_sancheck 的既有行为。
+    """
+    parts = str(spec or "").split("/")
+    success_expr = parts[0] if parts else ""
+    fail_expr = parts[1] if len(parts) > 1 else ""
+    try:
+        threshold = int(current_san or 0)
+    except (TypeError, ValueError):
+        threshold = 0
+    roll = roll_d100()
+    success = roll <= threshold
+    loss = -abs(roll_dice_expr(success_expr if success else fail_expr))
+    return {
+        "check_type": "sancheck",
+        "sancheck_spec": spec,
+        "threshold": threshold,
+        "roll": roll,
+        "success": success,
+        "san_loss": loss,
+    }
+
+
 # 模组未声明 player_defaults 时的中性 COC7 调查员基线
 BASELINE_PLAYER = {
     "name": "调查员",

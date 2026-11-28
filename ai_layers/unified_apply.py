@@ -415,16 +415,27 @@ def enforce_acquisitions(
         else:
             changes.pop("inventory_remove", None)
 
-    # ---- 标记：模组程序标记一律不接受模型覆盖 ----
+    # ---- 标记：模组程序标记一律不接受模型覆盖;仅有 model_settable_flags 白名单且条件成立时可置 true ----
     flags = changes.get("flags")
     if isinstance(flags, dict):
+        from ..game_state.conditions import evaluate
+
         protected = protected_flags(module_data)
+        settable = (module_data or {}).get("model_settable_flags")
+        settable = settable if isinstance(settable, dict) else {}
         kept_flags: dict = {}
         for name, value in flags.items():
             key = str(name)
             if key in protected:
-                dropped.append(f"flags '{key}': 受保护的程序标记")
-                continue
+                rule = settable.get(key)
+                allowed = (
+                    isinstance(rule, dict)
+                    and value is True
+                    and evaluate(rule.get("when"), game_state)
+                )
+                if not allowed:
+                    dropped.append(f"flags '{key}': 受保护的程序标记")
+                    continue
             kept_flags[key] = value
         if kept_flags:
             changes["flags"] = kept_flags

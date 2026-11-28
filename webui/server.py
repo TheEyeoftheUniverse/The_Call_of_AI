@@ -989,6 +989,18 @@ def create_trpg_app(plugin):
                             "description": f"{'成功' if sancheck_data['success'] else '失败'}, SAN {'不变' if sancheck_data['san_loss'] == 0 else str(sancheck_data['san_loss'])}",
                         })
 
+                    pending_ending = state.pop("pending_ending_sancheck", None) if state else None
+                    if pending_ending:
+                        dice_rolls.append({
+                            "type": "sancheck",
+                            "label": f"SAN检定（{pending_ending.get('entity_name') or '与管家对视'}）",
+                            "roll": pending_ending["roll"],
+                            "threshold": pending_ending["threshold"],
+                            "success": pending_ending["success"],
+                            "san_loss": pending_ending["san_loss"],
+                            "description": f"{'成功' if pending_ending['success'] else '失败'}, SAN {'不变' if pending_ending['san_loss'] == 0 else str(pending_ending['san_loss'])}",
+                        })
+
                     # Phase 5: 注入交互对象/NPC 的硬 placeholder 骰子。
                     if target_kind == "object" and target_key:
                         obj_dice = web_session.get("object_dice", {})
@@ -1253,6 +1265,18 @@ def create_trpg_app(plugin):
                             "description": f"{'成功' if sancheck_data['success'] else '失败'}, SAN {'不变' if sancheck_data['san_loss'] == 0 else str(sancheck_data['san_loss'])}",
                         })
 
+                    pending_ending = state.pop("pending_ending_sancheck", None) if state else None
+                    if pending_ending:
+                        dice_rolls.append({
+                            "type": "sancheck",
+                            "label": f"SAN检定（{pending_ending.get('entity_name') or '与管家对视'}）",
+                            "roll": pending_ending["roll"],
+                            "threshold": pending_ending["threshold"],
+                            "success": pending_ending["success"],
+                            "san_loss": pending_ending["san_loss"],
+                            "description": f"{'成功' if pending_ending['success'] else '失败'}, SAN {'不变' if pending_ending['san_loss'] == 0 else str(pending_ending['san_loss'])}",
+                        })
+
                     _action_results[cookie_id] = {
                         "success": True,
                         "narrative": narrative,
@@ -1419,41 +1443,6 @@ def create_trpg_app(plugin):
         except Exception as e:
             logger.warning(f"[The Call of AI] 校验卡失败: {e}")
             return jsonify({"ok": False, "errors": [str(e)], "normalized": {}}), 500
-
-    @app.route("/trpg/api/character-card/update", methods=["POST"])
-    async def api_character_card_update():
-        """游戏中修改调查员姓名与背景（只收 name + background 六项；数值不许改）。"""
-        data = await request.get_json()
-        if not isinstance(data, dict):
-            return jsonify({"error": "body must be JSON object"}), 400
-        cookie_id = _get_cookie_id()
-        web_session = _web_sessions.get(cookie_id) if cookie_id else None
-        state = (
-            plugin.session_manager.get_session(web_session["session_id"])
-            if web_session and web_session.get("game_started") else None
-        )
-        if not state:
-            return jsonify({"error": "no active game"}), 404
-        card = state.get("character_card") if isinstance(state.get("character_card"), dict) else None
-        if card is None:
-            return jsonify({"error": "no character card"}), 404
-        if "name" in data:
-            name = character_card_module.sanitize_text(data.get("name"), character_card_module.MAX_NAME_LEN)
-            if not name:
-                return jsonify({"error": "姓名不能为空"}), 400
-            card["name"] = name
-            if isinstance(state.get("player"), dict):
-                state["player"]["name"] = name
-        bg_in = data.get("background")
-        if isinstance(bg_in, dict):
-            bg = card.setdefault("background", {})
-            for key in character_card_module.BACKGROUND_FIELDS:
-                if key in bg_in:
-                    bg[key] = character_card_module.sanitize_text(
-                        bg_in.get(key), character_card_module.MAX_BACKGROUND_FIELD_LENS[key]
-                    )
-        _persist_web_session(cookie_id)
-        return jsonify({"ok": True, "game_state": _serialize_state(state)})
 
     # 启动后台会话清理任务
     asyncio.ensure_future(_cleanup_stale_sessions())

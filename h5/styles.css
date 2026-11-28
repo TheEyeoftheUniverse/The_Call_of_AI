@@ -242,3 +242,6 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 .acq-summary{font-size:3.4cqw;line-height:1.6;color:#e2cfae;margin:0;max-width:64cqw;
   -webkit-text-stroke:.24cqw rgba(8,5,2,.8);paint-order:stroke fill;text-shadow:0 .15cqw .3cqw rgba(0,0,0,.8);
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* 查看详情（hold）：概要放宽到 4 行，底部提示「点击任意处关闭」 */
+.acq-card.is-detail .acq-summary{-webkit-line-clamp:4}
+.acq-hint{display:none;font-size:2.5cqw;letter-spacing:.16em;color:rgba(226,207,174,.62);margin-top:.6cqw;text-shadow:0 .15cqw .3cqw rgba(0,0,0,.8)}

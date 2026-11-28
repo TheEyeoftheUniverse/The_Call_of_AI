@@ -178,6 +178,9 @@ class UnifiedAI:
 ## 威胁实体的模组规则（按规则行动，不许瞬移、不许无故出现）
 {threat_rules}
 
+## 可由模型写入的标记（其余标记由程序控制，写了也无效）
+{model_settable_flags_block}
+
 ## 输出格式（必须严格三段，顺序不可乱）
 
 ### 第一段：判定块（```json 围栏，合法 JSON）
@@ -424,6 +427,26 @@ class UnifiedAI:
                 lines.append(f"- {name}：模组规则 {self._compact_json(entity)}")
         return "\n".join(lines) or "无"
 
+    def _model_settable_flags_block(self, module_data: dict) -> str:
+        """静态版可写标记清单：只读模组数据,同一局每轮逐字节相同。"""
+        settable = (module_data or {}).get("model_settable_flags")
+        settable = settable if isinstance(settable, dict) else {}
+        lines = []
+        for name, cfg in settable.items():
+            if not isinstance(cfg, dict):
+                continue
+            when = cfg.get("when")
+            condition = self._compact_json(when) if when is not None else "无条件"
+            note = str(cfg.get("note") or "").strip()
+            line = f"- {name}：当 {condition} 成立时可置 true"
+            if note:
+                line += f"；{note}"
+            lines.append(line)
+        if not lines:
+            return "（本局没有可由模型写入的标记。）"
+        lines.append("其余标记由程序控制,写了也无效;不要自创同义标记(如 emily_door_opened)。")
+        return "\n".join(lines)
+
     def _threat_positions(self, game_state: dict, module_data: dict) -> str:
         """动态版威胁位置：只列「名字：当前位于 X」。"""
         runtime_npcs = (game_state.get("world_state") or {}).get("npcs") or {}
@@ -546,6 +569,7 @@ class UnifiedAI:
             "npc_context": self._npc_context(game_state, module_data),
             "threat_context": self._threat_context(game_state, module_data),
             "threat_rules": self._threat_rules_static(module_data),
+            "model_settable_flags_block": self._model_settable_flags_block(module_data),
             "threat_positions": self._threat_positions(game_state, module_data),
             "player_context": self._player_context(game_state),
             "established_facts": self._established_facts(game_state),
@@ -596,6 +620,7 @@ class UnifiedAI:
             module_overview_static=sections["module_overview_static"],
             gm_secrets=sections["gm_secrets"],
             threat_rules=sections["threat_rules"],
+            model_settable_flags_block=sections["model_settable_flags_block"],
             location_whitelist=sections["location_whitelist"],
             effects_vocab=sections["effects_vocab"],
             dialogue_acts=sections["dialogue_acts"],

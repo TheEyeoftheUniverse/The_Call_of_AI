@@ -90,8 +90,11 @@
     await clickOnce(root);
   }
 
+  // 自动成功等条目的 roll 为 null（difficulty 为「自动」），没有骰点可展示：直接跳过，
+  // 过滤后为空就立刻 resolve（不出暗幕）。真正掷了骰的（含自动退化）照常展示。
   async function show(rolls) {
-    const list = (Array.isArray(rolls) ? rolls : []).filter((r) => r && Number.isFinite(Number(r.roll)));
+    const list = (Array.isArray(rolls) ? rolls : [])
+      .filter((r) => r && r.roll !== null && r.roll !== undefined && Number.isFinite(Number(r.roll)));
     if (!list.length) return;
     const root = build();
     root.classList.add('is-open');

@@ -1,0 +1,92 @@
+/* ending.css —— 结局演出与界面污染(ending-fx)
+ *
+ * 全部覆盖层都挂在 #screen 内,按 z-index 排在既有 UI(≤1001)之上、骰子/获得暗幕
+ * (1600/1650)与结局弹窗(2000)之下:结局演出可以铺满舞台,但弹窗永远在最上层。
+ *   #ending-door-glow 1465  ·  #ending-corrupt 1460  ·  #ending-montage 1470
+ *   #ending-fall 1485       ·  #ending-fade 1490     ·  #ending-warm 1495
+ * 结局弹窗出现前由 ending.js 的 clearCorruption() 把所有层与污染样式撤干净。
+ */
+
+/* ── 整屏颤动(比 horror 的 shake 多一层轻微旋转) ─────────────── */
+@keyframes fx-quake{
+  0%  {translate:0 0;rotate:0deg}
+  11% {translate:calc(var(--eq-amp)*-1) calc(var(--eq-amp)*.7);rotate:calc(var(--eq-rot)*-1)}
+  23% {translate:var(--eq-amp) calc(var(--eq-amp)*-.85);rotate:var(--eq-rot)}
+  36% {translate:calc(var(--eq-amp)*-.85) calc(var(--eq-amp)*-.5);rotate:calc(var(--eq-rot)*-.65)}
+  49% {translate:calc(var(--eq-amp)*.8) calc(var(--eq-amp)*.75);rotate:var(--eq-rot)}
+  62% {translate:calc(var(--eq-amp)*-.6) calc(var(--eq-amp)*.35);rotate:calc(var(--eq-rot)*-.4)}
+  77% {translate:calc(var(--eq-amp)*.42) calc(var(--eq-amp)*-.32);rotate:calc(var(--eq-rot)*.3)}
+  100%{translate:0 0;rotate:0deg}
+}
+#screen.fx-quake{animation:fx-quake var(--eq-dur,700ms) cubic-bezier(.36,.07,.19,.97) both}
+
+/* ── 走马灯闪回 ───────────────────────────────────────────── */
+#ending-montage{position:absolute;inset:0;z-index:1470;pointer-events:none;opacity:0;background:#050303;overflow:hidden;transition:opacity .4s ease}
+#ending-montage.is-on{opacity:var(--em-op,1)}
+#ending-montage.is-black{background:#000;opacity:1}
+.em-art{position:absolute;inset:0;background-size:cover;background-position:center 30%;opacity:0;transition:opacity .1s linear;will-change:opacity,transform,filter}
+.em-art.em-fast{transition:opacity 90ms linear}
+.em-art.is-on{opacity:1}
+.em-art.f-invert{filter:invert(1) contrast(1.45)}
+.em-art.f-red{filter:sepia(1) hue-rotate(-30deg) saturate(4.5) contrast(1.35) brightness(1.05)}
+.em-art.f-hard{filter:contrast(1.9) brightness(1.06) grayscale(.35)}
+.em-art.f-blur{filter:blur(.55cqw) contrast(1.35)}
+.em-art.f-shift{transform:scale(1.15) translate(1.6%,-1.4%)}
+/* 弱化:慢速、模糊、褪色、低不透明 —— 不闪、不糊脸 */
+#ending-montage[data-soft="1"] .em-art{transition:opacity 1.5s ease;filter:blur(1.3cqw) sepia(.55) saturate(.55) brightness(.62)}
+#ending-montage[data-soft="1"] .em-art.is-on{opacity:.4}
+.em-tear{position:absolute;left:-6%;width:112%;height:1cqw;background:linear-gradient(90deg,transparent,rgba(240,70,60,.5) 14%,rgba(70,180,220,.42) 56%,transparent);mix-blend-mode:screen;opacity:.85;pointer-events:none}
+
+/* ── 界面污染:蔓延污渍 / 撕裂条 / 整屏淡红 ────────────────── */
+#ending-corrupt{position:absolute;inset:0;z-index:1460;pointer-events:none;opacity:1}
+#ending-corrupt[hidden]{display:none}
+.ec-stain{position:absolute;inset:0;opacity:0;transition:opacity .9s ease;filter:blur(.7cqw);
+  background:
+    radial-gradient(ellipse 42% 26% at 4% 16%,rgba(34,7,4,.92),transparent 70%),
+    radial-gradient(ellipse 34% 30% at 98% 28%,rgba(16,3,10,.88),transparent 72%),
+    radial-gradient(ellipse 64% 24% at 50% 101%,rgba(30,6,3,.92),transparent 74%),
+    radial-gradient(ellipse 30% 42% at 1% 80%,rgba(22,5,2,.86),transparent 70%),
+    radial-gradient(ellipse 26% 20% at 74% 96%,rgba(26,4,6,.8),transparent 70%)}
+#ending-corrupt[data-level="1"] .ec-stain{opacity:.5}
+#ending-corrupt[data-level="2"] .ec-stain{opacity:.82}
+#ending-corrupt[data-level="3"] .ec-stain{opacity:1}
+.ec-wash{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at 50% 45%,transparent 26%,rgba(78,7,5,.4) 100%);mix-blend-mode:multiply}
+#ending-corrupt[data-level="2"] .ec-wash{opacity:.6}
+#ending-corrupt[data-level="3"] .ec-wash{opacity:1}
+.ec-tear{position:absolute;left:-6%;width:112%;height:1.05cqw;opacity:0;
+  background:linear-gradient(90deg,transparent,rgba(240,60,50,.55) 12%,rgba(60,180,220,.4) 55%,transparent);mix-blend-mode:screen}
+#ending-corrupt[data-level="2"] .ec-tear,#ending-corrupt[data-level="3"] .ec-tear{opacity:.85;animation:ec-tear 3.6s steps(2,end) infinite}
+@keyframes ec-tear{0%{transform:translateX(0)}50%{transform:translateX(3.2%)}100%{transform:translateX(-2.4%)}}
+
+/* UI 轻微错位/倾斜(用独立的 translate/rotate 属性,不动布局 transform) */
+#screen.is-ending-corrupt #story-copy{animation:ec-drift 6s ease-in-out infinite}
+#screen.is-ending-corrupt #map-inner{animation:ec-drift 5s ease-in-out infinite reverse}
+@keyframes ec-drift{0%,100%{translate:0 0;rotate:0deg}30%{translate:.2cqw -.14cqw;rotate:.13deg}70%{translate:-.16cqw .18cqw;rotate:-.15deg}}
+
+/* ── 黑/白/灰屏 · 暖光 · 开门暖光晕 ───────────────────────── */
+#ending-fade{position:absolute;inset:0;z-index:1490;pointer-events:none;opacity:0;transition:opacity 700ms ease;background:#000}
+#ending-fade.is-on{opacity:1}
+#ending-warm{position:absolute;inset:0;z-index:1495;pointer-events:none;opacity:0;transition:opacity 1600ms ease;
+  background:radial-gradient(ellipse 82% 62% at 50% 62%,rgba(255,198,124,.44) 0%,rgba(184,112,52,.2) 46%,transparent 80%)}
+#ending-warm.is-on{opacity:1}
+#ending-door-glow{position:absolute;inset:0;z-index:1465;pointer-events:none;opacity:0;
+  background:radial-gradient(ellipse 44% 34% at 50% 46%,rgba(255,208,142,.6) 0%,rgba(255,172,92,.24) 44%,transparent 74%)}
+#ending-door-glow.is-on{animation:edg 1.6s ease-out both}
+@keyframes edg{0%{opacity:0;transform:scale(.55)}28%{opacity:1}100%{opacity:0;transform:scale(1.3)}}
+
+/* ── 下坠(好结局):一道黑暗从上方罩下 + 颤动 ─────────────── */
+#ending-fall{position:absolute;inset:0;z-index:1485;pointer-events:none;opacity:0;
+  background:linear-gradient(to bottom,transparent 0%,rgba(0,0,0,.25) 28%,rgba(0,0,0,.82) 64%,#000 100%)}
+#ending-fall.is-on{animation:ef-fall .95s cubic-bezier(.55,0,.85,.5) both}
+@keyframes ef-fall{0%{opacity:0;transform:translateY(-100%)}52%{opacity:1}100%{opacity:1;transform:translateY(0)}}
+#ending-fall.is-soft.is-on{animation:ef-fall-soft 2.2s ease-in both}
+@keyframes ef-fall-soft{0%{opacity:0}100%{opacity:1}}
+
+/* ── 定格 / 缓慢后退去饱和 ───────────────────────────────── */
+#screen.is-ending-frozen #story-copy,#screen.is-ending-frozen .scene-art{filter:saturate(.35) brightness(.72) contrast(1.05)}
+#screen.is-ending-recede .scene-art{transition:transform 8s linear,filter 8s linear;transform:scale(.84) translateY(3%)}
+#screen.is-ending-recede .scene-layer.is-on{filter:grayscale(.9) brightness(.74) contrast(.95)}
+
+/* ── 文字被擦除(amnesia):整段褪色,字符在 JS 里逐个截短 ─── */
+#story-copy p.is-erasing{animation:ef-erase 1.1s ease forwards}
+@keyframes ef-erase{0%{opacity:1;filter:blur(0)}100%{opacity:.05;filter:blur(.5cqw)}}

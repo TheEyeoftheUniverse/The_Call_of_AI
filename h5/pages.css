@@ -23,9 +23,13 @@
   display: block;
 }
 /* 主页 / 个人信息页为整页覆盖：隐藏直接挂在 stage 下的游戏页元素（弹窗层保留） */
-#screen[data-view="home"] > *:not(#view-home):not(#view-profile):not(#pv-modal-layer),
-#screen[data-view="profile"] > *:not(#view-home):not(#view-profile):not(#pv-modal-layer) {
+#screen[data-view="home"] > *:not(#view-home):not(#view-profile):not(#pv-modal-layer):not(#acq-overlay),
+#screen[data-view="profile"] > *:not(#view-home):not(#view-profile):not(#pv-modal-layer):not(#acq-overlay) {
   display: none;
+}
+/* 线索/物品详情暗幕从个人信息页点出:个人信息页 z-index 2000,暗幕临时提到它上方(仍在弹窗层 3000 之下) */
+#screen[data-view="profile"] #acq-overlay {
+  z-index: 2400;
 }
 .pv-text,.pv-dialog-btn-label,.pv-more-label,.pv-cell-label,.pv-cell-value { user-select: none; }
 #pv-modal-layer {
@@ -880,3 +884,25 @@
 .pv-edit-area { min-height: 8cqw; }
 .pv-edit-label { font-size: 2.4cqw; }
 .pv-edit-note { font-size: 2.2cqw; line-height: 1.4; }
+
+/* ================= 2026-11-28 对局中锁定角色卡 / 线索·物品可点看详情 ================= */
+
+/* 只有开局前的角色卡预览能编辑:对局中姓名在框内居中、不显示羽毛笔、不出现按压墨迹 */
+.pv-name-row:not(.is-preview) {
+  justify-content: center;
+  cursor: default;
+  pointer-events: none;   /* 对局中姓名只是标签:点它不发声、不出现任何反馈 */
+}
+.pv-name-row:not(.is-preview) .pv-quill-edit { display: none; }
+.pv-name-row:not(.is-preview)::after { display: none; }
+
+/* 可点的线索行 / 物品格:按下轻微缩小 + 变暗(与主页按钮同一套反馈,80ms) */
+.pv-clickable {
+  pointer-events: auto;
+  cursor: pointer;
+  transition: scale 80ms ease, filter 80ms ease;
+}
+.pv-clickable:active {
+  scale: 0.96;
+  filter: brightness(0.82);
+}

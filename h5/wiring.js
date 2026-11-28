@@ -1342,6 +1342,7 @@
     renderMap,
     renderProfile,
     sendAction,
+    handleResult,
     startGame,
     resumeGame,
     doReset

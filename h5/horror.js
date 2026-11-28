@@ -67,7 +67,7 @@
     return sceneLayers;
   }
 
-  function showScene(key) {
+  function showScene(key, dur) {
     if (!key || key === sceneKey) return;
     const layers = ensureScene();
     sceneKey = key;
@@ -76,7 +76,8 @@
     img.onload = () => {
       if (sceneKey !== key) return;
       const next = layers[1 - sceneFront];
-      if (reduced()) next.style.transitionDuration = '1200ms';
+      if (dur) next.style.transitionDuration = dur + 'ms';
+      else if (reduced()) next.style.transitionDuration = '1200ms';
       else next.style.removeProperty('transition-duration');
       next.style.backgroundImage = 'url("' + url + '")';
       next.classList.add('is-on');
@@ -103,14 +104,22 @@
     // 只认「危险实体」造成的标记：引擎把被惊动 / 激活的实体所在地点放进 danger_locations。
     // （以前按 *_warning_shown 旗标判断，后门的「迷失平原」警告也会误触发管家演出）
     const warned = Array.isArray(mapData && mapData.danger_locations) ? mapData.danger_locations.slice() : [];
+    const locs = (mapData && mapData.locations) || {};
+    const visited = Object.keys(locs).filter((key) => locs[key] && locs[key].visited);
     return {
       doorOpen: !!flags.door_unlocked,
       knocked: !!flags.guest_bedroom_first_knock_shown,
       san: typeof p.san === 'number' ? p.san : null,
+      sanMax: typeof p.san_max === 'number' ? p.san_max : null,
       hp: typeof p.hp === 'number' ? p.hp : null,
       active,
       warned,
-      loc: (mapData && mapData.current_location) || g.current_location || ''
+      loc: (mapData && mapData.current_location) || g.current_location || '',
+      // 结局回合:after 有 ending、before 没有 → 本回合触发结局
+      ending: flags.ending_id || '',
+      endingVariant: flags.ending_variant || '',
+      endingPhase: flags.ending_phase || '',
+      visited
     };
   }
 
@@ -319,9 +328,10 @@
     let prevParagraph = null;
     for (const eff of (Array.isArray(effects) ? effects : [])) {
       if (!eff || typeof eff !== 'object') continue;
-      if (!['paragraph', 'system_echo', 'inject_input'].includes(eff.type)) continue;
+      if (!['paragraph', 'system_echo', 'inject_input', 'map_corrupt'].includes(eff.type)) continue;
       let wait = Number.isFinite(eff.delay_ms) && eff.delay_ms >= 0 ? eff.delay_ms
         : (prev === 'paragraph' && eff.type === 'paragraph' ? 500 : 800);
+      if (eff.type === 'map_corrupt') wait = 40;      // 地图污染瞬间铺开,不拖节奏
       if (eff.type === 'paragraph') {
         // 弱化:与上一段完全相同的段落不再重复刷屏(疯狂结局的连发「看见你了。」)
         if (reduced() && eff.content === prevParagraph) continue;
@@ -329,12 +339,31 @@
         if (reduced()) wait = Math.max(600, wait);   // 段落之间至少停 600ms
       }
       await sleep(wait);
-      if (eff.type === 'paragraph') await appendParagraph(eff.content, 'host');
+      if (eff.type === 'paragraph') {
+        endingParagraph(eff);
+        await appendParagraph(eff.content, 'host');
+      }
       else if (eff.type === 'system_echo') {
         await appendParagraph(eff.content, 'system-echo');
         if (!reduced()) { if (window.Sfx) window.Sfx.play('whisper', { volume: 0.6 }); shake(0.35, 260); buzz([25]); }
+        // getlost:「欢迎光临。」出现时一次强 quake + glitch 音
+        if (endingRun && endingRun.kind === 'getlost' && !reduced()) {
+          if (Fx()) Fx().quake(3, 1400);
+          if (window.Sfx) window.Sfx.play('glitch', { volume: 0.7 });
+        }
       }
-      else if (eff.type === 'inject_input') await injectInput(eff.content);
+      else if (eff.type === 'inject_input') {
+        await injectInput(eff.content);
+        // san_zero:幽灵打字时定格 + 轻微抖动
+        if (endingRun && endingRun.kind === 'san_zero' && !reduced() && Fx()) {
+          Fx().freeze(1200);
+          Fx().quake(2, 1100);
+        }
+      }
+      else if (eff.type === 'map_corrupt') {
+        // 收集起来,等 renderMap 之后在 finishTurn 里统一铺到地图上
+        if (endingRun && !reduced()) endingRun.mapCorrupt.push({ key: eff.target, content: eff.content });
+      }
       prev = eff.type;
     }
   }
@@ -342,6 +371,167 @@
   // ── 回合演出：prepareTurn → 正文流式（红字处 await glitchBeat）→ finishTurn ──
   // 危险实体首次被惊动时记下的「待糊脸」目标；由 glitchBeat 或 finishTurn 消费
   let pendingThreat = null;
+
+  // ── 结局演出编排（ending-fx）──────────────────────────────────
+  // prepareTurn 起手 → playEffects 按段落推进 → settle() 收尾后才让结局弹窗出现。
+  // 所有判断都现读 reduced()，不缓存。工具层见 ending.js 的 window.EndingFx。
+  const Fx = () => window.EndingFx;
+  let endingRun = null;
+
+  function endingKind(snap) {
+    const id = snap.ending || '';
+    if (!id) return '';
+    if (id === 'door_peek_gaze') return 'peek';
+    if (id === 'insane') return snap.endingVariant === 'san_zero' ? 'san_zero' : 'gaze';
+    if (id === 'amnesia') return 'amnesia';
+    if (id === 'getlost') return 'getlost';
+    if (id === 'escaped' || id === 'emily_escaped') return 'escape';
+    return 'generic';
+  }
+
+  function visitedKeys(snap) {
+    return (Array.isArray(snap.visited) ? snap.visited : []).filter((key) => key && key !== snap.loc);
+  }
+
+  function endingBg(kind, snap) {
+    // 弱化：不出现管家的身形，停在玩家所在房间 / 温和版客厅
+    if (kind === 'peek') return reduced() ? (SCENES.has(snap.loc) ? snap.loc : '') : 'peek';
+    if (kind === 'gaze') return reduced() ? 'living_room_soft' : 'living_room_abnormal';
+    if (kind === 'amnesia') return reduced() ? 'kitchen' : 'kitchen_knife';
+    if (kind === 'getlost') return 'outside';
+    if (kind === 'escape') return snap.ending === 'emily_escaped' ? 'emily_exit' : 'black_pit';
+    return '';
+  }
+
+  function storyParagraphs() {
+    const root = document.getElementById('story-copy');
+    return root ? Array.from(root.querySelectorAll('p')) : [];
+  }
+
+  // 弱化:对视 / 理智归零的慢速闪回(去过的 2–3 个地点,每张 1.5s、模糊、半透明)
+  function startSoftMontage(run) {
+    const eff = Fx();
+    if (!eff || run.montageStarted) return;
+    run.montageStarted = true;
+    const frames = visitedKeys(run.next).slice(0, 3);
+    ['second_floor_hallway', 'first_floor_hallway', 'living_room'].forEach((key) => {
+      if (frames.length < 3 && frames.indexOf(key) < 0) frames.push(key);
+    });
+    run.montage = eff.montage(frames.map(soften), { max: 3, frameMs: 1500, opacity: 0.4 });
+  }
+
+  function beginEnding(prev, next) {
+    const kind = endingKind(next);
+    if (!kind) return;
+    const eff = Fx();
+    const soft = reduced();
+    endingRun = {
+      kind, prev, next, level: 0, montage: null, montageStarted: false,
+      last: null, paragraphs: 0, timers: [], mapCorrupt: []
+    };
+    const bg = endingBg(kind, next);
+    if (bg) { sceneOverride = { loc: '*', key: bg }; showScene(bg); }
+    if (!eff) return;
+    if (kind === 'gaze' || kind === 'peek') {
+      if (soft) startSoftMontage(endingRun);            // 弱化:慢速闪回
+      else { eff.corruptUI(1); endingRun.level = 1; eff.quake(1, 900); buzz([35]); }
+    } else if (kind === 'san_zero') {
+      startSoftMontage(endingRun);                       // 较轻的闪回（慢放、褪色）
+      if (!soft) {
+        eff.corruptUI(1); endingRun.level = 1;
+        endingRun.timers.push(
+          setTimeout(() => { if (endingRun) { eff.corruptUI(2); endingRun.level = Math.max(endingRun.level, 2); } }, 3200),
+          setTimeout(() => { if (endingRun) { eff.corruptUI(3); endingRun.level = 3; eff.quake(2, 1400); } }, 6400)
+        );
+      }
+    } else if (kind === 'getlost') {
+      eff.recede(true);                                  // 慢慢去饱和、后退
+      if (!soft) { eff.corruptUI(2); endingRun.level = 2; }
+    } else if (kind === 'amnesia') {
+      if (!soft) { eff.corruptUI(1); endingRun.level = 1; }
+    }
+    // escape（好结局）:无开场污染,收尾在下坠时
+  }
+
+  // 对视类:正文进入重复段落（「看见你了。」连发）→ 快闪 montage + 升级污染
+  function endingParagraph(eff) {
+    const run = endingRun;
+    if (!run || eff.type !== 'paragraph') return;
+    run.paragraphs += 1;
+    if ((run.kind === 'gaze' || run.kind === 'peek') && !run.montageStarted
+      && run.last !== null && eff.content === run.last) {
+      run.montageStarted = true;
+      // 走马灯：去过的地点轮两遍，每隔一张插一帧糊脸 / 门缝 / 异常态，越闪越快，最后停在脸上
+      const visited = visitedKeys(run.next).slice(0, 8);
+      const horrors = ['living_room_active', 'peek', 'living_room_abnormal', 'living_room_active', 'kitchen_knife'];
+      const seq = [];
+      let h = 0;
+      for (let round = 0; round < 2; round += 1) {
+        visited.forEach((key, i) => {
+          seq.push(key);
+          if (i % 2 === 1) { seq.push(horrors[h % horrors.length]); h += 1; }
+        });
+      }
+      if (!visited.length) seq.push('living_room_abnormal', 'peek', 'living_room_active');
+      const face = run.kind === 'peek' ? 'peek' : 'living_room_active';
+      const e = Fx();
+      run.montage = e ? e.montage(seq, { face, max: seq.length, burstMs: 9500 }) : null;
+      if (e) {
+        e.corruptUI(2); run.level = 2;
+        // 走马灯期间整屏一阵接一阵地抖（单次 quake 拉长会变成慢摇，所以连续触发）
+        for (let t = 0; t < 9500; t += 950) {
+          run.timers.push(setTimeout(() => { if (endingRun === run) e.quake(t < 3500 ? 2 : 3, 900); }, t));
+        }
+        run.timers.push(setTimeout(() => { if (endingRun === run) { e.corruptUI(3); run.level = 3; } }, 3500));
+      }
+      if (window.Sfx) window.Sfx.play('sting_threat', { volume: 0.85 });
+      buzz([90, 60, 220, 80, 420]);
+    }
+    run.last = eff.content;
+  }
+
+  // 结局收尾:全部演出播完后才 resolve,结局弹窗自然延后。
+  async function settle() {
+    const run = endingRun;
+    const eff = Fx();
+    if (!run) { await sleep(300); return; }
+    const soft = reduced();
+    // refreshState 会重画地图节点,getlost 的污染要保持到黑屏前,这里补铺一次
+    if (run.mapCorrupt.length && eff) eff.corruptMap(run.mapCorrupt);
+    if (run.montage) { try { await run.montage; } catch (e) { /* 忽略 */ } }
+    run.timers.forEach((t) => clearTimeout(t));
+    if (!eff) { endingRun = null; return; }
+
+    if (run.kind === 'gaze' || run.kind === 'peek') {
+      await eff.fadeTo('#000', soft ? 1500 : 700);
+      await sleep(soft ? 1200 : 1500);
+    } else if (run.kind === 'san_zero') {
+      await eff.fadeTo('#000', soft ? 1500 : 900);
+      await sleep(1000);
+    } else if (run.kind === 'amnesia') {
+      await eff.eraseParagraphs(storyParagraphs(), { charMs: soft ? 3600 : 1800, gap: soft ? 400 : 240 });
+      await eff.eraseMapLabels(soft ? 1600 : 1200);
+      await eff.fadeTo('#fff', soft ? 1400 : 800);
+      await sleep(700);
+    } else if (run.kind === 'getlost') {
+      if (!soft) eff.quake(3, 1200);
+      // 让被染污的地图在灰屏盖上来之前被看见一会儿
+      await sleep(soft ? 600 : 900);
+      await eff.fadeTo('#8b8b86', 1200);
+      await sleep(900);
+    } else if (run.kind === 'escape') {
+      await eff.fall(soft);                              // 向下坠落 + 颤动（弱化:只淡出）
+      await eff.fadeTo('#000', soft ? 1200 : 500);
+      await sleep(soft ? 1200 : 1000);
+      await eff.fadeOut(soft ? 1800 : 1200);
+      await eff.warmGlow(soft ? 2000 : 1600);            // 黑屏后慢慢亮起暖光
+    } else {
+      await sleep(300);
+    }
+    eff.reset({ keepWarm: run.kind === 'escape' });      // 结局弹窗前恢复干净界面
+    endingRun = null;
+    sceneOverride = null;
+  }
 
   // 这一回合是否「首次惊动 / 激活」了一个有糊脸大图的危险实体；是则返回它的房间
   function threatRoom(prev, next) {
@@ -357,6 +547,8 @@
   // 不再定时糊脸——糊脸时机由正文里红字实际打到的时刻决定。
   function prepareTurn(prev, next) {
     if (!prev || !next) return;
+    // 结局回合:本回合起了新的结局 → 起手编排
+    if (next.ending && !prev.ending) beginEnding(prev, next);
     const room = threatRoom(prev, next);
     if (!room) return;
     pendingThreat = { room, loc: next.loc };
@@ -367,6 +559,11 @@
   // 正文流式打到红字：就在这一刻糊脸 + 乱码，等乱码和大图都播完再 resolve，
   // 让后续文字接着打。没有待糊脸目标时只让这段红字「醒来」轻闪。
   async function glitchBeat(span, text) {
+    // 结局回合:红字出现处把污染升到第 2 档
+    if (endingRun && (endingRun.kind === 'gaze' || endingRun.kind === 'peek') && !reduced() && endingRun.level < 2) {
+      endingRun.level = 2;
+      if (Fx()) { Fx().corruptUI(2); Fx().quake(2, 1200); }
+    }
     const threat = pendingThreat;
     if (threat && !reduced()) {
       pendingThreat = null;
@@ -416,6 +613,8 @@
           if (window.Sfx) window.Sfx.play('heartbeat', { volume: 0.8 });
           if (sanLoss >= 5) setTimeout(blink, 300);
         }
+        // 结局回合 SAN 下降:让 SAN 数字快速乱跳几下再落到新值(弱化时平滑递减)
+        if (Fx() && prev.san !== null && next.san !== null) Fx().jitterSan(prev.san, next.san);
       }
       if (hpLoss > 0) {
         shake(0.7 + Math.min(hpLoss, 5) * 0.15, 600);
@@ -449,6 +648,32 @@
       buzz([25, 60, 25]);   // 敲门的手感
       if (window.Sfx) window.Sfx.play('knock');
     }
+    // 艾米莉开门:门锁从关到开的这一回合播「信任边界」演出(弱化与否都一样)
+    if (next.doorOpen && !prev.doorOpen) await doorReveal(next);
+    // getlost:把后端给的地图污染铺到已渲染好的地图节点上
+    if (endingRun && endingRun.mapCorrupt.length && Fx()) Fx().corruptMap(endingRun.mapCorrupt);
+    // 低理智时的界面污染(平时监测:12–25s 一次乱码闪烁)
+    if (Fx()) Fx().watchSan(next.san, next.sanMax);
+  }
+
+  // 艾米莉开门:背景 1800ms 从「门关着」交叉淡入到「门开了」,暖光晕开 + ui_page,
+  // 再弹「信任」卡片。玩家还在二楼走廊时用 sceneOverride 保持这张,直到离开。
+  async function doorReveal(next) {
+    sceneOverride = { loc: next.loc, key: 'guest_bedroom' };
+    showScene('guest_bedroom', 1800);
+    const eff = Fx();
+    if (eff) eff.doorGlow(1600);
+    if (window.Sfx) window.Sfx.play('ui_page');
+    await sleep(1800);
+    if (window.Acquire && typeof window.Acquire.show === 'function') {
+      try {
+        await window.Acquire.show([{
+          label: '信任', name: '艾米莉打开了门',
+          summary: '她愿意相信你了。从现在起,你们可以一起行动。',
+          icon: 'assets/pages/profile/icons/icon_heart.png'
+        }]);
+      } catch (e) { /* 展示失败不挡后续 */ }
+    }
   }
 
   // 游戏中途切换「弱化恐怖」：立刻换成对应版本的场景图
@@ -472,12 +697,13 @@
         const key = sceneFor(snap);
         if (key) showScene(key); else hideScene();
         tremble(snap.active.length > 0);
+        if (Fx()) Fx().watchSan(snap.san, snap.sanMax);
       } catch (e) { /* 忽略 */ }
     },
     hideScene,
     // 等本回合演出播完（结局弹窗用）；正文与 effects 已由 wiring 逐段 await，
     // 这里再留一小段余量给余震 / 淡出。
-    settle() { return sleep(300); },
+    settle,
     // 进入子节点（门缝 / 以刀自尽）：背景换成对应插画
     enterMicro(key) {
       const art = MICRO_ART[key];

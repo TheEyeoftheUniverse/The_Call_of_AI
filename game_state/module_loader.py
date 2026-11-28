@@ -40,9 +40,9 @@ def _list(value) -> list:
 
 
 KNOWN_TOP_LEVEL_FIELDS = {
-    "module_info", "requires_extensions", "player_defaults", "initial_flags", "rules", "texts", "triggers",
-    "locations", "objects", "npcs", "threat_entities", "micro_scenes", "preset_tasks", "cross_wall_pairs",
-    "endings",
+    "module_info", "requires_extensions", "player_defaults", "initial_flags", "model_settable_flags", "rules",
+    "texts", "triggers", "locations", "objects", "npcs", "threat_entities", "micro_scenes", "preset_tasks",
+    "cross_wall_pairs", "endings",
 }
 
 EXTENSIBLE_SECTIONS = ("locations", "objects", "npcs", "threat_entities", "micro_scenes")
@@ -97,7 +97,7 @@ class _Validator:
             self.error("module_info.start_location", "必须声明起始地点")
         else:
             self.require_location("module_info.start_location", start)
-        for section in ("locations", "objects", "npcs", "threat_entities", "micro_scenes", "preset_tasks", "rules", "texts", "endings"):
+        for section in ("locations", "objects", "npcs", "threat_entities", "micro_scenes", "preset_tasks", "rules", "texts", "endings", "model_settable_flags"):
             if section in self.m and not isinstance(self.m[section], dict):
                 self.error(section, "必须是对象")
         if "triggers" in self.m and not isinstance(self.m["triggers"], list):
@@ -359,6 +359,11 @@ class _Validator:
                 self.require_ending(f"rules.{key}.ending", rule.get("ending"))
                 if "effects" in rule:
                     self.check_effects(f"rules.{key}.effects", rule["effects"])
+
+        for flag_name, flag_cfg in _dict(self.m.get("model_settable_flags")).items():
+            flag_cfg = _dict(flag_cfg)
+            if "when" in flag_cfg:
+                self.check_condition(f"model_settable_flags.{flag_name}.when", flag_cfg["when"])
 
         seen_triggers = set()
         for index, trigger in enumerate(_list(self.m.get("triggers"))):
