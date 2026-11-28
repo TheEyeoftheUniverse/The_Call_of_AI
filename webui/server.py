@@ -1471,13 +1471,15 @@ async def start_webui_server(app, port: int, shutdown_event: asyncio.Event = Non
             return
 
     config = Config()
-    config.bind = [f"0.0.0.0:{port}"]
+    # 引擎只给同机的 launcher 反代用；公网部署时设 WIRING_ENGINE_HOST=127.0.0.1，别让引擎接口绕过额度直接暴露
+    host = os.environ.get("WIRING_ENGINE_HOST") or "0.0.0.0"
+    config.bind = [f"{host}:{port}"]
     config.use_reloader = False
     config.accesslog = None
     config.keep_alive_timeout = 120
 
     try:
-        logger.info(f"[The Call of AI] WebUI starting on http://0.0.0.0:{port}/trpg/")
+        logger.info(f"[The Call of AI] WebUI starting on http://{host}:{port}/trpg/")
         await serve(app, config)
         logger.info("[The Call of AI] WebUI server stopped cleanly")
     except asyncio.CancelledError:
