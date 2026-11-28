@@ -8,7 +8,7 @@ from .module_loader import ModuleValidationError, errors_of, validate_module
 from .registry import get_default_engine
 from .pursuit import PursuitEngine, default_chase_state, get_configs
 from .texts import get_text
-from typing import Dict, Any, List, Set
+from typing import Dict, Any, List, Set, Tuple
 from .location_context import (
     DEFAULT_RUNTIME_MEMORY_TEMPLATE,
     build_runtime_location_context,
@@ -29,6 +29,36 @@ SAVE_SCHEMA_VERSION = 2
 
 class IncompatibleSaveError(ValueError):
     """存档格式版本与当前引擎不一致，无法继续。"""
+
+
+def preset_task_eligibility(state: Dict[str, Any], task_cfg: Dict[str, Any], npc_name: str) -> Tuple[bool, str]:
+    """预设任务此刻能否启动（与 start_preset_task 同一套门槛）。返回 (可以, 不可以时的原因)。"""
+    npc_states = (state or {}).get("world_state", {}).get("npcs", {})
+    npc_state = npc_states.get(npc_name, {}) if isinstance(npc_states, dict) else {}
+    if not isinstance(npc_state, dict) or not isinstance(task_cfg, dict):
+        return False, "任务或人物不存在"
+    actor_name = str(task_cfg.get("actor") or "").strip()
+    if actor_name and actor_name != npc_name:
+        return False, f"{npc_name} 不能执行该任务"
+    current_task = npc_state.get("preset_task", {})
+    if isinstance(current_task, dict) and current_task.get("task_id"):
+        return False, f"{npc_name} 已在执行其他任务"
+    requirements = task_cfg.get("requirements", {}) if isinstance(task_cfg.get("requirements"), dict) else {}
+    min_trust = float(requirements.get("min_trust", 0.0) or 0.0)
+    if float(npc_state.get("trust_level", 0.0) or 0.0) < min_trust:
+        return False, f"{npc_name} 还不够信任玩家"
+    actor_location = str(requirements.get("actor_location") or "").strip()
+    current_location = str(npc_state.get("location") or "").strip()
+    kind = str(task_cfg.get("kind") or "").strip()
+    staging_location = str(task_cfg.get("staging_location") or "").strip()
+    if actor_location and current_location != actor_location and not (kind == "decoy" and staging_location):
+        return False, f"{npc_name} 不在能执行该任务的位置"
+    player_location_req = str(requirements.get("player_location") or "").strip()
+    if player_location_req and str(state.get("current_location") or "").strip() != player_location_req:
+        locations = (state.get("module_data") or {}).get("locations") or {}
+        name = (locations.get(player_location_req) or {}).get("name") or player_location_req
+        return False, f"玩家需要先待在{name}"
+    return True, ""
 
 
 class SessionManager:
@@ -849,33 +879,12 @@ class SessionManager:
         if not isinstance(npc_state, dict):
             return {"success": False, "message": f"NPC {npc_name} 不存在"}
 
-        actor_name = str(task_cfg.get("actor") or "").strip()
-        if actor_name and actor_name != npc_name:
-            return {"success": False, "message": f"{npc_name} 不能执行该预设任务"}
+        eligible, reason = preset_task_eligibility(state, task_cfg, npc_name)
+        if not eligible:
+            return {"success": False, "message": reason}
 
-        current_task = npc_state.get("preset_task", {})
-        if isinstance(current_task, dict) and current_task.get("task_id"):
-            return {"success": False, "message": f"{npc_name} 已在执行其他预设任务"}
-
-        requirements = task_cfg.get("requirements", {}) if isinstance(task_cfg.get("requirements"), dict) else {}
-        min_trust = float(requirements.get("min_trust", 0.0) or 0.0)
-        if float(npc_state.get("trust_level", 0.0) or 0.0) < min_trust:
-            return {"success": False, "message": f"{npc_name} 的信任不足，拒绝执行该计划"}
-
-        actor_location = str(requirements.get("actor_location") or "").strip()
         current_location = str(npc_state.get("location") or "").strip()
         kind = str(task_cfg.get("kind") or "").strip()
-        staging_location = str(task_cfg.get("staging_location") or "").strip()
-        # decoy 类型有 staging_location 时跳过 actor_location 检查（启动时会自动瞬移）
-        if actor_location and current_location != actor_location:
-            if not (kind == "decoy" and staging_location):
-                return {"success": False, "message": f"{npc_name} 当前不在可执行该任务的位置"}
-
-        player_location_req = str(requirements.get("player_location") or "").strip()
-        player_current = str(state.get("current_location") or "").strip()
-        if player_location_req and player_current != player_location_req:
-            return {"success": False, "message": f"玩家当前不在可执行该任务的位置（需要在 {player_location_req}）"}
-
         started_round = int(state.get("round_count", 0) or 0)
         preset_task: Dict[str, Any]
         if kind == "solo_search":
@@ -917,6 +926,17 @@ class SessionManager:
                 state, target_entities, npc_name, target_location=staging_location,
                 location=staging_location,
             )
+            # 诱饵躲回有门的房间：追猎者停在门外守着她（与玩家躲进主卧同一种「门外守候」状态），
+            # 而不是和她待在同一个房间里
+            staging_cfg = (module_data.get("locations") or {}).get(staging_location) or {}
+            if staging_cfg.get("has_door"):
+                for eid in target_entities:
+                    chase = (npc_states.get(eid) or {}).get("chase_state")
+                    if isinstance(chase, dict) and chase.get("active"):
+                        chase.update({"status": "blocked", "blocked_at": staging_location})
+                        decoy_changes = self._merge_runtime_changes(decoy_changes, {
+                            "npc_updates": {eid: {"chase_state": copy.deepcopy(chase)}}
+                        })
             if self._current_ending(state):
                 return {"success": True, "task_id": task_id, "preset_task": {}, "changes": decoy_changes, "ending_triggered": True}
             # set_flags
@@ -2401,10 +2421,13 @@ class SessionManager:
                 if not isinstance(npc_data, dict) or not self._is_player_follow_companion(npc_data):
                     continue
                 split_cfg = self._get_split_under_chase_config(module_data, npc_name)
+                # unless：模组声明的例外（例如已经约好一起逃往出口时不再分头）
+                if split_cfg and split_cfg.get("unless") and self.engine.evaluate(split_cfg["unless"], state):
+                    split_cfg = {}
                 if split_cfg and chase_underway:
                     at = str(split_cfg.get("at") or "")
                     rooms = [k for k in (split_cfg.get("rooms") or []) if k in locations]
-                    if at and target_key == at and current != at:
+                    if at and target_key == at and current != at and current not in rooms:
                         note = str(split_cfg.get("proposal_note") or "").strip()
                         if note:
                             movement_notes.append(note)

@@ -70,8 +70,11 @@ class Hunter:
                     locations = ctx.module.get("locations") or {}
                     location_data = locations.get(destination) or {}
                     entity["location"] = destination
+                    # 只有目标此刻就在这扇门后（目的地 = 目标当前所在）才被门挡住；
+                    # 走进目标刚离开的空房间不算被挡（否则会出现「守着一间空屋」）
                     if (
                         destination != previous_location
+                        and destination == target_location
                         and location_data.get("has_door")
                         and config.get("door_blocks", True)
                     ):
@@ -93,9 +96,13 @@ class Hunter:
             chase["same_location_rounds"] = 0
 
     def on_player_move(self, args, ctx):
-        _, chase = _runtime(args, ctx)
+        entity, chase = _runtime(args, ctx)
         if chase.get("active") and (chase.get("target") or "player") == "player":
-            chase["last_target_location"] = args["previous_location"]
+            # 玩家主动走进它所在的房间：它就地盯住玩家，不会倒退去玩家刚离开的地方
+            if entity.get("location") == args.get("target_location"):
+                chase["last_target_location"] = args["target_location"]
+            else:
+                chase["last_target_location"] = args["previous_location"]
 
     def build_context(self, args, ctx):
         npcs = (ctx.state.get("world_state") or {}).get("npcs") or {}

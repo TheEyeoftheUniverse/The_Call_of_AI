@@ -810,7 +810,10 @@
                         "guest_bedroom"
                     ],
                     "proposal_note": "艾米莉在走廊停下,压低声音要求立刻分头:一人进主卧、一人进次卧,各自关门把管家挡在外面。她语气果断,不容商量——两个人挤在同一个房间里只会一起被堵死。",
-                    "split_note": "玩家进了{player_room},艾米莉没有跟进来,而是转身冲进了{npc_room},关上了门。两扇门之间隔着走廊,你们还能隔墙说话。"
+                    "split_note": "玩家进了{player_room},艾米莉没有跟进来,而是转身冲进了{npc_room},关上了门。两扇门之间隔着走廊,你们还能隔墙说话。",
+                    "unless": {
+                        "flag": "emily_report_delivered"
+                    }
                 }
             },
             "skills": {

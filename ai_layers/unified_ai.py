@@ -405,6 +405,12 @@ class UnifiedAI:
                 parts.append(f"信任加分规则：{self._compact_json(trust_cfg['map'])}")
             if rt.get("preset_task"):
                 parts.append(f"正在执行的任务：{self._compact_json(rt['preset_task'])}")
+            # 预设合作任务此刻能否启动（程序按信任与位置判定）：不能启动时，正文里她不能答应去做
+            from ..game_state.session_manager import preset_task_eligibility
+            for pid, task in (module_data.get("preset_tasks") or {}).items():
+                if isinstance(task, dict) and task.get("actor") == name:
+                    ok, why = preset_task_eligibility(game_state, task, name)
+                    parts.append(f"合作任务 {pid}：" + ("此刻可以执行" if ok else f"此刻不会执行（{why}）——玩家提出时她要拒绝或说明条件，不能写成她答应并去做"))
             flags = (game_state.get("world_state") or {}).get("flags") or {}
             for task in (module_data.get("preset_tasks") or {}).values():
                 report = task.get("report") if isinstance(task, dict) and task.get("actor") == name else None

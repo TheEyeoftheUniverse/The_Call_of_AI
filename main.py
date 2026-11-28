@@ -27,6 +27,7 @@ from .ai_layers.unified_apply import (
     apply_rule_overlay,
 )
 from .ai_layers.repetition import find_repeated_sentences
+from .game_state.session_manager import preset_task_eligibility
 from .webui.server import create_trpg_app, start_webui_server
 
 import json
@@ -693,6 +694,16 @@ class TheCallOfAIPlugin:
         exempt_texts = self._collect_repetition_exempt_texts(module_data, history, player_input)
         repeated = find_repeated_sentences(final_text, history_texts, exempt_texts)
         issues.extend(f"与前文重复，换一种写法：「{sentence}」" for sentence in repeated)
+        # 判定块里请求了此刻启动不了的合作任务：正文不能写成 NPC 已经答应并去做
+        judgment = result.get("judgment") if isinstance(result.get("judgment"), dict) else {}
+        state_now = self.session_manager.get_session(session_id) or {}
+        for match in judgment.get("preset_trigger_matches") or []:
+            pid = str((match or {}).get("preset_id") or "").strip() if isinstance(match, dict) else ""
+            task_cfg = ((module_data or {}).get("preset_tasks") or {}).get(pid)
+            if isinstance(task_cfg, dict) and task_cfg.get("actor"):
+                ok, why = preset_task_eligibility(state_now, task_cfg, str(task_cfg["actor"]))
+                if not ok:
+                    issues.append(f"合作任务 {pid} 此刻无法执行（{why}）：正文里{task_cfg['actor']}不能答应并去做，改成她拒绝或说明还差什么")
 
         repaired = "no"
         if issues:
