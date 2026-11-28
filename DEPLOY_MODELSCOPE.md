@@ -37,7 +37,7 @@ python h5/launcher.py
 |---|---|
 | `OAUTH_CLIENT_ID` / `OAUTH_CLIENT_SECRET` | 魔搭 OAuth 应用的凭据 |
 | `STUDIO_HOST` | 创空间的访问域名（不带 `https://`），用于拼回调地址 `https://<STUDIO_HOST>/auth/callback`。这个回调地址要在魔搭 OAuth 应用里登记 |
-| `MODELSCOPE_MODEL` | 可选。魔搭登录玩家使用的魔搭模型 ID，默认 `deepseek-ai/DeepSeek-V4-Pro-0813`。**不要填网关的路由组名** |
+| `MODELSCOPE_MODEL` | 可选。魔搭登录玩家使用的默认魔搭模型 ID，默认 `deepseek-ai/DeepSeek-V4.1-Flash-1017`（2026-11-28 实测改定：V4-Pro-0813 一层调用 40~65 秒且有超时史，Flash 约 10 秒）。玩家可在设置页「魔搭登录」标签自选模型，服务端按会话保存。**不要填网关的路由组名** |
 
 不配 OAuth 时，登录入口返回 503，其余功能照常。
 

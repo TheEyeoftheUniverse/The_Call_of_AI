@@ -460,6 +460,29 @@
   z-index: 3;
 }
 /* 魔搭登录行：说明一行 + 按钮同一行右对齐；行内 wrap 防溢出 */
+.pv-api-tabs {
+  position: absolute;
+  left: 27%;
+  top: 34.4%;
+  width: 46%;
+  height: 4.8%;
+  display: flex;
+  gap: 4%;
+}
+.pv-api-tab {
+  flex: 1 1 0;
+}
+.pv-api-tab.is-active {
+  box-shadow: inset 0 0 0 2px rgba(233, 198, 119, 0.7);
+  filter: brightness(1.35);
+}
+.pv-api-select {
+  appearance: none;
+  -webkit-appearance: none;
+}
+.pv-api-select:disabled {
+  opacity: 0.55;
+}
 .pv-api-oauth-row {
   position: absolute;
   left: 27%;

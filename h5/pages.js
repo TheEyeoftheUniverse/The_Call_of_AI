@@ -865,7 +865,7 @@
     const title = specs.settings.textSlots.find((slot) => slot.id === 'title');
     const titleNode = settingsFrame.node.querySelector('[data-settings-title]');
     if (title && titleNode) {
-      titleNode.textContent = name === 'custom-api' ? '自定义模型接口' : title.text;
+      titleNode.textContent = name === 'custom-api' ? '自定义模型' : title.text;
     }
   }
 
@@ -956,7 +956,7 @@
     // 放一行文字 + 右侧小箭头（复用 icon_more_arrows 语义，素材来自 settings 包）
     const entry = make('button', 'pv-layer pv-btn pv-settings-entry');
     entry.type = 'button';
-    entry.setAttribute('aria-label', '自定义模型接口');
+    entry.setAttribute('aria-label', '自定义模型');
     entry.style.left = '24%';
     entry.style.top = '61.6%';
     entry.style.width = '52%';
@@ -964,7 +964,7 @@
     entry.style.zIndex = ZOFF + 5;
     entry.addEventListener('click', () => openSettingsPage('custom-api'));
     const entryLabel = make('span', 'pv-settings-entry-label');
-    entryLabel.textContent = '自定义模型接口 ›';
+    entryLabel.textContent = '自定义模型 ›';
     entry.append(entryLabel);
     pageMain.append(entry);
 
@@ -1016,16 +1016,34 @@
       return node;
     };
 
+    // 双标签二选一（主开发者 2026-11-28 定）：「自定义模型」与「魔搭登录」分开
+    // 两个标签页，页面不再挤成一团。两组元素都是相对页面绝对定位，容器只
+    // 切换 display 负责显隐，不参与布局。
+    const tabBar = make('div', 'pv-api-tabs');
+    tabBar.style.zIndex = ZOFF + 3;
+    const tabCustom = make('button', 'pv-btn pv-api-btn pv-api-tab');
+    tabCustom.type = 'button';
+    tabCustom.textContent = '自定义模型';
+    const tabMs = make('button', 'pv-btn pv-api-btn pv-api-tab');
+    tabMs.type = 'button';
+    tabMs.textContent = '魔搭登录';
+    tabBar.append(tabCustom, tabMs);
+    page.append(tabBar);
+    const customGroup = make('div', 'pv-api-group');
+    const msGroup = make('div', 'pv-api-group');
+    page.append(customGroup, msGroup);
+
     // 魔搭登录按钮行：未登录 →「登录魔搭」跳 /login；已登录 →「已登录魔搭 · 退出」。
     // enabled=false（本地未配 OAuth）→ 整行隐藏。
     const oauthRow = make('div', 'pv-api-oauth-row');
     oauthRow.style.zIndex = ZOFF + 2;
+    oauthRow.style.top = '41%';
     const oauthNote = make('span', 'pv-api-note');
     oauthNote.textContent = '也可以登录魔搭，用你自己的魔搭额度游玩（不限次数）。';
     oauthRow.append(oauthNote);
     const oauthActions = make('span', 'pv-api-oauth-actions');
     oauthRow.append(oauthActions);
-    page.append(oauthRow);
+    msGroup.append(oauthRow);
     const renderOauth = (logged_in) => {
       oauthActions.replaceChildren();
       if (logged_in) {
@@ -1038,7 +1056,7 @@
           event.preventDefault();
           fetch('/logout', { credentials: 'same-origin' })
             .catch(() => {})
-            .then(() => renderOauth(false));
+            .then(() => { renderOauth(false); msSelect.disabled = true; msNotice.textContent = ''; });
         });
         oauthActions.append(done, logout);
       } else {
@@ -1055,12 +1073,17 @@
       .then((data) => {
         if (!data || !data.enabled) { oauthRow.style.display = 'none'; return; }
         renderOauth(!!data.logged_in);
+        if (data.logged_in) {
+          loadMsModels();
+          // 没存过标签偏好、也没存自定义接口时，默认落在魔搭标签
+          if (!storedTab && !customApiPrefs()) showTab('modelscope');
+        }
       })
       .catch(() => { oauthRow.style.display = 'none'; });
 
-    label('接口地址', 34, '40.2%');
-    label('API Key', 34, '47%');
-    label('模型名', 34, '53.8%');
+    const labelUrl = label('接口地址', 34, '40.2%');
+    const labelKey = label('API Key', 34, '47%');
+    const labelModel = label('模型名', 34, '53.8%');
 
     const field = (topPct, opt) => {
       const o = opt || {};
@@ -1141,6 +1164,72 @@
     });
     btnRow.append(saveBtn, clearBtn);
     page.append(btnRow);
+
+    // ── 分组归拢与魔搭模型选择 ──────────────────────────────────────────
+    customGroup.append(labelUrl, labelKey, labelModel, urlInput.parentElement, keyInput.parentElement, modelInput.parentElement, keyNote, notice, btnRow);
+
+    const msModelLabel = label('使用模型', 34, '48.5%');
+    const msField = make('div', 'pv-api-field');
+    msField.style.top = '51.3%';
+    msField.style.zIndex = ZOFF + 3;
+    const msSelect = make('select', 'pv-api-input pv-api-select');
+    msSelect.disabled = true;
+    msSelect.append(new Option('默认模型', ''));
+    msField.append(msSelect);
+    const msNote = label('用你自己的魔搭额度调用所选模型；不选则用默认模型。已保存自定义接口时，优先使用自定义接口。', 24, '58.5%', 'pv-api-note');
+    msNote.style.height = '5%';
+    const msNotice = make('div', 'pv-text pv-api-notice');
+    msNotice.style.left = '27%';
+    msNotice.style.top = '66.2%';
+    msNotice.style.width = '46%';
+    msNotice.style.height = '3.4%';
+    msNotice.style.zIndex = ZOFF + 2;
+    msNotice.style.fontSize = cqw(28, canvasWidth);
+    msGroup.append(msModelLabel, msField, msNote, msNotice);
+
+    const loadMsModels = () => {
+      fetch('/oauth/models', { credentials: 'same-origin' })
+        .then((resp) => (resp.ok ? resp.json() : null))
+        .then((data) => {
+          if (!data || !data.logged_in) { msSelect.disabled = true; return; }
+          msSelect.replaceChildren();
+          msSelect.append(new Option('默认（' + data.default + '）', ''));
+          (data.models || []).forEach((id) => msSelect.append(new Option(id, id)));
+          msSelect.value = data.selected || '';
+          msSelect.disabled = false;
+          if (customApiPrefs()) msNotice.textContent = '你已保存自定义接口，当前优先使用它；清除后魔搭登录生效。';
+        })
+        .catch(() => { msSelect.disabled = true; });
+    };
+    msSelect.addEventListener('change', () => {
+      const model = msSelect.value;
+      fetch('/oauth/model', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: model })
+      })
+        .then((resp) => (resp.ok ? resp.json() : null))
+        .then((res) => {
+          msNotice.textContent = res && res.ok
+            ? '已切换，后续行动将使用：' + (model || ('默认（' + res.effective + '）'))
+            : '切换失败，请稍后再试。';
+        })
+        .catch(() => { msNotice.textContent = '切换失败，请稍后再试。'; });
+    });
+
+    let storedTab = null;
+    try { storedTab = window.localStorage.getItem('tcoai-api-tab'); } catch (error) { storedTab = null; }
+    const showTab = (name) => {
+      try { window.localStorage.setItem('tcoai-api-tab', name); } catch (error) { /* 隐私模式忽略 */ }
+      customGroup.style.display = name === 'custom' ? '' : 'none';
+      msGroup.style.display = name === 'modelscope' ? '' : 'none';
+      tabCustom.classList.toggle('is-active', name === 'custom');
+      tabMs.classList.toggle('is-active', name === 'modelscope');
+    };
+    tabCustom.addEventListener('click', () => showTab('custom'));
+    tabMs.addEventListener('click', () => showTab('modelscope'));
+    showTab(storedTab === 'modelscope' ? 'modelscope' : 'custom');
   }
 
   function openSettings() {

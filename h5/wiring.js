@@ -97,7 +97,7 @@
   function ownQuotaActions() {
     return [
       { label: '登录魔搭', onSelect: () => { try { window.open('/login', '_blank', 'noopener'); } catch (e) { location.href = '/login'; } } },
-      { label: '自定义接口', onSelect: () => { if (typeof window.tcoaiOpenCustomApi === 'function') window.tcoaiOpenCustomApi(); } }
+      { label: '自定义模型', onSelect: () => { if (typeof window.tcoaiOpenCustomApi === 'function') window.tcoaiOpenCustomApi(); } }
     ];
   }
 

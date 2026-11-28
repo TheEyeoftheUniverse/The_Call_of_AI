@@ -41,6 +41,8 @@ import sys
 import threading
 import time
 import types
+import urllib.error
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
@@ -95,7 +97,10 @@ OAUTH_SCOPES = os.environ.get("OAUTH_SCOPES") or "openid profile api-inference"
 STUDIO_HOST = os.environ.get("STUDIO_HOST") or ""
 # 魔搭登录玩家走魔搭 API-Inference 时用的模型。必须是魔搭上的模型 ID，
 # 不能沿用 PROVIDER_MODEL（那是主办方网关的路由组名，魔搭不认）。
-OAUTH_INJECT_MODEL = os.environ.get("MODELSCOPE_MODEL") or "deepseek-ai/DeepSeek-V4-Pro-0813"
+# 默认注入模型（2026-11-28 实测改定）：V4-Pro-0813 一层大调用 40~65 秒且
+# 2026-11-27 有多次超时史；V4.1-Flash-1017 同调用约 10 秒、结果 ok。
+# 默认求稳，玩家可在设置页「魔搭登录」标签自选（含 V4-Pro）。
+OAUTH_INJECT_MODEL = os.environ.get("MODELSCOPE_MODEL") or "deepseek-ai/DeepSeek-V4.1-Flash-1017"
 OAUTH_INJECT_BASE_URL = "https://api-inference.modelscope.cn/v1"
 # 仅本地测试注入逻辑用：塞一个假 token 进 token 表。绝不出现在任何部署配置里。
 OAUTH_FAKE_TOKEN_FOR_TEST = os.environ.get("OAUTH_FAKE_TOKEN_FOR_TEST") or ""
@@ -108,6 +113,10 @@ _oauth_lock = threading.Lock()
 _oauth_states: dict = {}
 # trpg_session cookie 值 → access_token（只存本进程内存，绝不落盘/回浏览器）
 _oauth_tokens: dict = {}
+# trpg_session cookie 值 → 玩家在设置页选的魔搭模型 id（空 = 用 OAUTH_INJECT_MODEL 默认）
+_oauth_models: dict = {}
+# trpg_session cookie 值 → (拉取时间戳, 该令牌可调用的模型 id 列表)，进程内缓存
+_oauth_model_lists: dict = {}
 # OIDC 发现结果进程内缓存：{"authorization_endpoint":..., "token_endpoint":...}
 _oidc_cache: dict = {}
 
@@ -164,6 +173,61 @@ def _store_token(session_key: str, access_token: str) -> None:
 def _drop_token(session_key: str) -> None:
     with _oauth_lock:
         _oauth_tokens.pop(session_key, None)
+        _oauth_models.pop(session_key, None)
+        _oauth_model_lists.pop(session_key, None)
+
+
+def _selected_model(session_key: str) -> str:
+    with _oauth_lock:
+        return _oauth_models.get(session_key, "")
+
+
+def _model_for(session_key: str) -> str:
+    """该会话注入用的模型：玩家选了就用选的，没选回落部署默认。"""
+    return _selected_model(session_key) or OAUTH_INJECT_MODEL
+
+
+def _set_model(session_key: str, model: str) -> None:
+    with _oauth_lock:
+        if model:
+            _oauth_models[session_key] = model
+        else:
+            _oauth_models.pop(session_key, None)
+
+
+# 魔搭可调用模型：明显不是对话模型的条目不进下拉（图像编辑 / SQL / 评审 / 视觉）
+_MODELS_DENY = ("image-edit", "xiyansql", "compassjudger", "internvl")
+# 下拉置顶顺序：实测能跑完一层回合的优先，其余按字母序跟在后面
+_MODELS_PREFERRED = (
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+    "deepseek-ai/DeepSeek-V4-Pro-0813",
+    "deepseek-ai/DeepSeek-V4-Flash-0731",
+    "deepseek-ai/DeepSeek-V4.1-Flash",
+    "Qwen/Qwen3.8-Flash-Next",
+    "Qwen/Qwen3.5-35B-A3B",
+    "moonshotai/Kimi-K3.1-Pro",
+    "MiniMax/MiniMax-M3",
+    "stepfun-ai/Step-3.5-Flash",
+)
+
+
+def _fetch_modelscope_models(access_token: str) -> list:
+    """用玩家自己的令牌拉 api-inference 的可调用模型列表（令牌不出服务器）。"""
+    req = urllib.request.Request(
+        OAUTH_INJECT_BASE_URL + "/models",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    ids = [
+        str(m.get("id"))
+        for m in data.get("data", [])
+        if isinstance(m, dict) and m.get("id")
+    ]
+    ids = [i for i in ids if not any(d in i.lower() for d in _MODELS_DENY)]
+    head = [m for m in _MODELS_PREFERRED if m in ids]
+    tail = sorted(i for i in ids if i not in head)
+    return head + tail
 
 
 def _exchange_code(code: str, redirect_uri: str) -> str:
@@ -233,8 +297,11 @@ def _prepare_engine_body(body: bytes, session_key: str, is_action: bool) -> tupl
     if byok:
         payload["custom_api"] = byok
     elif access_token:
+        # 键名必须是引擎认的槽位名：UnifiedAI._resolve_custom_api 只解析
+        # unified/story/narrative/rule/rhythm。此前误用 "oauth" 键，引擎解析
+        # 不到 → 注入被静默忽略，登录玩家掉回主办方网关（2026-11-28 实锤）。
         payload["custom_api"] = {
-            "oauth": {"base_url": OAUTH_INJECT_BASE_URL, "api_key": access_token, "model": OAUTH_INJECT_MODEL}
+            "unified": {"base_url": OAUTH_INJECT_BASE_URL, "api_key": access_token, "model": _model_for(session_key)}
         }
     limited = GATEWAY_LIMITS and not payload.get("custom_api")
     payload.pop("round_limit", None)
@@ -479,6 +546,10 @@ class FrontendHandler(BaseHTTPRequestHandler):
                 self._oauth_logout()
             elif path == "/oauth/status":
                 self._oauth_status()
+            elif path == "/oauth/models":
+                self._oauth_models()
+            elif path == "/oauth/model":
+                self._oauth_model_set()
             elif path == "/__echo" and os.environ.get("OAUTH_FAKE_TOKEN_FOR_TEST"):
                 self._echo_body()
             else:
@@ -589,6 +660,66 @@ class FrontendHandler(BaseHTTPRequestHandler):
             200,
             {"enabled": OAUTH_ENABLED, "logged_in": bool(_token_for(session_key))},
         )
+
+    def _oauth_models(self):
+        """设置页「魔搭登录」标签的模型下拉数据：该玩家令牌可调用的模型列表。
+
+        令牌只在服务器端使用，不回浏览器；列表按会话缓存 10 分钟。
+        拉取失败时回保底清单（部署默认在内），下拉仍可用。
+        """
+        session_key = self._cookie_value(COOKIE_NAME)
+        access_token = _token_for(session_key)
+        if not access_token:
+            self._send_json(
+                200,
+                {
+                    "enabled": OAUTH_ENABLED,
+                    "logged_in": False,
+                    "models": [],
+                    "selected": "",
+                    "default": OAUTH_INJECT_MODEL,
+                },
+            )
+            return
+        now = time.time()
+        with _oauth_lock:
+            cached = _oauth_model_lists.get(session_key)
+        models = cached[1] if cached and now - cached[0] < 600 else None
+        if models is None:
+            try:
+                models = _fetch_modelscope_models(access_token)
+            except Exception:
+                models = list(_MODELS_PREFERRED)
+            with _oauth_lock:
+                _oauth_model_lists[session_key] = (now, models)
+        self._send_json(
+            200,
+            {
+                "enabled": OAUTH_ENABLED,
+                "logged_in": True,
+                "models": models,
+                "selected": _selected_model(session_key),
+                "default": OAUTH_INJECT_MODEL,
+            },
+        )
+
+    def _oauth_model_set(self):
+        """保存该会话选定的魔搭模型（空字符串 = 清除选择，回落默认）。"""
+        session_key = self._cookie_value(COOKIE_NAME)
+        if not _token_for(session_key):
+            self._send_json(401, {"error": "not logged in"})
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+        except Exception:
+            payload = {}
+        model = str(payload.get("model") or "").strip()
+        if model and (len(model) > 200 or any(c in model for c in " \t\r\n")):
+            self._send_json(400, {"error": "bad model"})
+            return
+        _set_model(session_key, model)
+        self._send_json(200, {"ok": True, "selected": model, "effective": _model_for(session_key)})
 
     def _echo_body(self):
         """仅 OAUTH_FAKE_TOKEN_FOR_TEST 本地测试时存在的回显端点（无 env 即 404）。"""

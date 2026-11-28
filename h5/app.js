@@ -23,6 +23,13 @@ for(const item of mapping.items){
  if(item.anchor==='center')el.style.transform='translate(-50%,-50%)';
  if(item.fit)el.style.backgroundSize=item.fit;
  if(item.source.asset){if(item.kind==='header-icon'){const img=new Image();img.src=item.source.asset;img.alt='';el.append(img);}else el.style.backgroundImage=`url("${item.source.asset}")`;}
+ if(item.kind==='header-icon'&&item.position==='on-plate'){
+  // 整块羊皮牌都是点击区（主开发者 2026-11-28 报障）：按钮铺满牌面，
+  // 图标仍按原 local 位置/尺寸渲染，视觉不变。
+  Object.assign(el.style,{left:'0%',top:'0%',width:'100%',height:'100%'});
+  const img=el.querySelector('img');
+  if(img)Object.assign(img.style,{position:'absolute',left:pos.x+'%',top:pos.y+'%',width:pos.w+'%',height:pos.h+'%'});
+ }
  if(item.kind==='map'){el.style.setProperty('--map-texture',el.style.backgroundImage);el.style.backgroundImage='none';}
  if(item.kind==='content-background'){
   el.style.background=item.fill;el.setAttribute('aria-hidden','true');
