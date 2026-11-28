@@ -246,6 +246,12 @@
     if (!S.sfx) { S.sfx = new Audio('assets/glow-sfx.m4a'); S.sfx.preload = 'auto'; }
     try { S.sfx.currentTime = 0; S.sfx.volume = 0.8; const p = S.sfx.play(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* 忽略 */ }
   }
+  // 眨眼音效：黏糊糊的湿声（主开发者 2026-11-28 定），比发光音效轻
+  function playBlinkSfx() {
+    if (!sfxAllowed()) return;
+    if (!S.blinkSfx) { S.blinkSfx = new Audio('assets/blink-sfx.m4a'); S.blinkSfx.preload = 'auto'; }
+    try { S.blinkSfx.currentTime = 0; S.blinkSfx.volume = 0.55; const p = S.blinkSfx.play(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* 忽略 */ }
+  }
   function fadeSfx() {
     const a = S.sfx;
     if (!a || a.paused) return;
@@ -275,6 +281,7 @@
       video.addEventListener('timeupdate', () => { if (S.mode === 'waiting' && video.currentTime < last) playSfx(); last = video.currentTime; });
     }
     if (name === 'waiting') playSfx(); // 等待片 8 秒必须循环：真回合等待以分钟计，播一遍就冻住等于没有动画（2026-11-27 线上验收实测）
+    if (name === 'blink') playBlinkSfx();
     try { video.currentTime = 0; } catch (err) { /* 元数据未到，忽略 */ }
     const promise = video.play();
     if (promise && typeof promise.catch === 'function') promise.catch(() => {});

@@ -40,6 +40,9 @@
   var raw = {};          // name -> ArrayBuffer(还没解码的预取字节)
   var loading = {};      // name -> Promise
   var loops = {};        // name -> handle
+  var wantedLoops = {};  // name -> opts：业务层「想要循环」的登记。设置关音效时只挂起
+                         // 正在响的循环（不销登记），重新开音效时按登记恢复——否则
+                         // 设置里开关一次，环境音就永远回不来（2026-11-28 主开发者报障）
   var overrideEnabled = null;  // setEnabled() 显式覆盖;null 表示跟随设置
   var resumeHooked = false;
   var preloaded = false;
@@ -259,6 +262,7 @@
   function loop(name, opts) {
     try {
       if (NAMES.indexOf(name) < 0) return null;
+      wantedLoops[name] = opts || {};
       if (reduceHorror() && SILENT_WHEN_REDUCED[name]) return null;
       if (loops[name]) return loops[name];      // 幂等:同一名字不叠两层
       if (!enabled()) return null;
@@ -287,6 +291,7 @@
   function stop(name, fadeMs) {
     try {
       if (name) {
+        delete wantedLoops[name];
         var h = loops[name];
         if (h) {
           delete loops[name];
@@ -294,7 +299,8 @@
         }
         return;
       }
-      // 不传名字:停掉全部循环
+      // 不传名字:停掉全部循环（登记一并销掉）
+      wantedLoops = {};
       var keys = Object.keys(loops);
       for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
@@ -305,24 +311,45 @@
     } catch (e) { /* 忽略 */ }
   }
 
+  // 挂起：只停正在响的循环，保留 wantedLoops 登记（设置关音效专用）
+  function suspendLoops(fadeMs) {
+    var keys = Object.keys(loops);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var handle = loops[k];
+      delete loops[k];
+      stopHandle(handle, fadeMs);
+    }
+  }
+
+  // 恢复：按登记把被挂起的循环重新拉起来（设置重开音效专用）
+  function resumeLoops() {
+    var keys = Object.keys(wantedLoops);
+    for (var i = 0; i < keys.length; i++) {
+      if (!loops[keys[i]]) loop(keys[i], wantedLoops[keys[i]]);
+    }
+  }
+
   function setEnabled(v) {
     try {
       overrideEnabled = !!v;
       if (!overrideEnabled) {
-        stop(null, 400);
+        suspendLoops(400);
       } else {
         ensureContext();
         resume();
+        resumeLoops();
       }
     } catch (e) { /* 忽略 */ }
   }
 
   // ---------------------------------------------------------------- 事件
   function hookEvents() {
-    // 设置变化:关掉时立刻收掉循环声
+    // 设置变化:关掉时挂起循环声（保留登记），重新打开时按登记恢复
     function onSettings() {
       try {
-        if (!enabled()) stop(null, 400);
+        if (!enabled()) suspendLoops(400);
+        else resumeLoops();
       } catch (e) { /* 忽略 */ }
     }
     try {

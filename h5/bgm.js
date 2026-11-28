@@ -1,18 +1,20 @@
 /* h5/bgm.js — 背景音乐层（HTMLAudio 双轨交叉淡化）
  *
  * 曲目（主开发者 2026-11-28 提供，原文件无损压入，不转码）：
- *   explore = assets/bgm-explore.mp3（Shadows in the Dust）：进游戏后循环
+ *   explore = assets/bgm-explore.mp3（Shadows in the Dust）
  *   chase   = assets/bgm-chase.mp3（Following Close）：管家追逐激活期间循环
  *
  * 规则（主开发者 2026-11-28 定）：
- *   - 切换一律淡入淡出交叉过渡，不硬切；触发任何结局时淡出结束。
+ *   - 还没进游戏（主页等「外面」）就要开始播探索曲，进游戏后不断档续播；
+ *     受浏览器自动播放策略限制，最早在用户第一次点击/按键后起播。
+ *   - 管家追逐激活切追逐曲、结束切回，切换一律淡入淡出交叉过渡，不硬切。
+ *   - 触发任何结局时淡出结束；回到主页后按「外面也要播」重新淡入。
  *   - 音量统一：两轨同一目标音量，且整体压在音效之下
  *     （Sfx 单次音效默认 0.8，本层主音量 0.3）。
  *   - 开关跟随 localStorage['ui-settings'].music（默认开），
  *     监听 storage 与自定义事件 tcoai:settings（与 sfx.js 同口径）。
  *
  * 对外 window.Bgm：enter() / setChase(bool) / end()。
- * 视图联动：观察 #screen 的 data-view，进 game 视图自动 enter、离开自动 end；
  * 追逐同步与结局淡出由 wiring.js 在状态应用点调用 setChase / end。
  * 任何失败静默降级，不抛错、不阻塞页面。
  */
@@ -38,8 +40,7 @@
     chase: makeTrack('assets/bgm-chase.mp3')
   };
   var current = null;        // 'explore' | 'chase' | null
-  var inGame = false;
-  var stopped = false;       // 结局/离场后置真，直到下一次 enter
+  var ended = false;         // 结局淡出后置真；回到主页/重新进游戏时清除
   var primed = false;
   var ticker = null;
 
@@ -93,20 +94,29 @@
     ensureTicker();
   }
 
-  function enter() {
-    inGame = true;
-    stopped = false;
-    if (!musicEnabled()) return;
-    if (current === 'chase') {
-      fadeTo('chase', MASTER);
+  // 按当前状态把该响的轨淡入、该停的轨淡出（幂等，可反复调用）
+  function refresh() {
+    if (!musicEnabled()) {
+      fadeTo('explore', 0);
+      fadeTo('chase', 0);
       return;
     }
-    current = 'explore';
-    fadeTo('explore', MASTER);
+    if (ended) return;
+    if (current === 'chase') {
+      fadeTo('chase', MASTER);
+    } else {
+      current = 'explore';
+      fadeTo('explore', MASTER);
+    }
+  }
+
+  function enter() {
+    ended = false;
+    refresh();
   }
 
   function setChase(on) {
-    if (!inGame || stopped || !musicEnabled()) return;
+    if (ended || !musicEnabled()) return;
     if (on && current !== 'chase') {
       current = 'chase';
       fadeTo('explore', 0);
@@ -119,22 +129,18 @@
   }
 
   function end() {
-    stopped = true;
+    ended = true;
     current = null;
     fadeTo('explore', 0, END_FADE_MS, true);
     fadeTo('chase', 0, END_FADE_MS, true);
   }
 
   function onSettings() {
-    if (!musicEnabled()) {
-      end();
-      return;
-    }
-    if (inGame && !stopped && current) fadeTo(current, MASTER);
+    refresh();
   }
 
   // 自动播放解锁：首次手势时静音预热两轨（播一瞬即停），之后 play 不再被拦；
-  // 若已在游戏中且当前轨被拦下，手势时顺带重试。
+  // 此后每次手势都顺带 refresh——被策略拦下时靠下一次点击补上。
   function prime() {
     if (!primed) {
       primed = true;
@@ -154,14 +160,12 @@
         else settle();
       });
     }
-    if (inGame && !stopped && musicEnabled() && current && tracks[current].el.paused) {
-      fadeTo(current, MASTER);
-    }
+    refresh();
   }
   window.addEventListener('pointerdown', prime);
   window.addEventListener('keydown', prime);
 
-  // 视图联动：进 game 起乐，离开淡出
+  // 视图联动：结局后回到主页/重新进入游戏 → 清除 ended 并按「外面也要播」续上
   function watchView() {
     var screen = document.getElementById('screen');
     if (!screen) {
@@ -169,12 +173,8 @@
       return;
     }
     var apply = function () {
-      if (screen.dataset.view === 'game') {
-        if (!inGame) enter();
-      } else if (inGame) {
-        inGame = false;
-        end();
-      }
+      if (ended) ended = false;
+      refresh();
     };
     new MutationObserver(apply).observe(screen, { attributes: true, attributeFilter: ['data-view'] });
     apply();
