@@ -452,9 +452,9 @@
 .pv-api-actions {
   position: absolute;
   left: 27%;
-  top: 70.2%;
+  top: 75.2%;
   width: 46%;
-  height: 5%;
+  height: 4.6%;
   display: flex;
   gap: 2cqw;
   z-index: 3;
@@ -463,18 +463,34 @@
 .pv-api-tabs {
   position: absolute;
   left: 27%;
-  top: 34.4%;
+  top: 35.6%;
   width: 46%;
-  height: 4.8%;
+  height: 5.8%;
   display: flex;
   gap: 4%;
 }
 .pv-api-tab {
   flex: 1 1 0;
+  filter: brightness(.7) saturate(.82);
 }
 .pv-api-tab.is-active {
-  box-shadow: inset 0 0 0 2px rgba(233, 198, 119, 0.7);
-  filter: brightness(1.35);
+  filter: none;
+}
+/* 本页按钮改用游戏自有美术：btn_action_blank 羊皮牌（与角色卡/模组操作钮同款），
+   不用程序化暗底描边。素材图由 JS 以 assetUrl 口径内联挂 backgroundImage。 */
+.pv-btn.pv-art-btn {
+  background-color: transparent;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  border: none;
+  border-radius: 0;
+  color: #2b1d12;
+  font-weight: 700;
+  text-shadow: 0 1px 0 rgba(255, 236, 196, .45);
+}
+.pv-btn.pv-art-btn:hover {
+  background-color: transparent;
 }
 .pv-api-select {
   appearance: none;

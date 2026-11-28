@@ -1021,12 +1021,16 @@
     // 切换 display 负责显隐，不参与布局。
     const tabBar = make('div', 'pv-api-tabs');
     tabBar.style.zIndex = ZOFF + 3;
-    const tabCustom = make('button', 'pv-btn pv-api-btn pv-api-tab');
+    // 按钮统一挂游戏自有美术（btn_action_blank 羊皮牌），不用程序化暗底
+    const ART_BTN_BG = 'url("' + assetUrl('settings', 'assets/frames/btn_action_blank.webp') + '")';
+    const tabCustom = make('button', 'pv-btn pv-api-btn pv-api-tab pv-art-btn');
     tabCustom.type = 'button';
     tabCustom.textContent = '自定义模型';
-    const tabMs = make('button', 'pv-btn pv-api-btn pv-api-tab');
+    tabCustom.style.backgroundImage = ART_BTN_BG;
+    const tabMs = make('button', 'pv-btn pv-api-btn pv-api-tab pv-art-btn');
     tabMs.type = 'button';
     tabMs.textContent = '魔搭登录';
+    tabMs.style.backgroundImage = ART_BTN_BG;
     tabBar.append(tabCustom, tabMs);
     page.append(tabBar);
     const customGroup = make('div', 'pv-api-group');
@@ -1037,7 +1041,7 @@
     // enabled=false（本地未配 OAuth）→ 整行隐藏。
     const oauthRow = make('div', 'pv-api-oauth-row');
     oauthRow.style.zIndex = ZOFF + 2;
-    oauthRow.style.top = '41%';
+    oauthRow.style.top = '47%';
     const oauthNote = make('span', 'pv-api-note');
     oauthNote.textContent = '也可以登录魔搭，用你自己的魔搭额度游玩（不限次数）。';
     oauthRow.append(oauthNote);
@@ -1056,7 +1060,7 @@
           event.preventDefault();
           fetch('/logout', { credentials: 'same-origin' })
             .catch(() => {})
-            .then(() => { renderOauth(false); msSelect.disabled = true; msNotice.textContent = ''; });
+            .then(() => { renderOauth(false); msSelect.disabled = true; showMsNotice(''); });
         });
         oauthActions.append(done, logout);
       } else {
@@ -1081,9 +1085,9 @@
       })
       .catch(() => { oauthRow.style.display = 'none'; });
 
-    const labelUrl = label('接口地址', 34, '40.2%');
-    const labelKey = label('API Key', 34, '47%');
-    const labelModel = label('模型名', 34, '53.8%');
+    const labelUrl = label('接口地址', 34, '43.4%');
+    const labelKey = label('API Key', 34, '52.7%');
+    const labelModel = label('模型名', 34, '62%');
 
     const field = (topPct, opt) => {
       const o = opt || {};
@@ -1113,9 +1117,9 @@
       return input;
     };
 
-    const urlInput = field('43%', { placeholder: 'https://api.deepseek.com/v1' });
-    const keyInput = field('49.8%', { password: true, eye: true, placeholder: 'sk-…' });
-    const modelInput = field('56.6%', { placeholder: 'deepseek-chat' });
+    const urlInput = field('46.1%', { placeholder: 'https://api.deepseek.com/v1' });
+    const keyInput = field('55.4%', { password: true, eye: true, placeholder: 'sk-…' });
+    const modelInput = field('64.7%', { placeholder: 'deepseek-chat' });
 
     // 回填已存配置
     const saved = customApiPrefs();
@@ -1126,25 +1130,30 @@
     }
 
     // key 安全口径：只保存在浏览器 localStorage，随行动请求转发给游戏服务器代调
-    const keyNote = label('Key 只保存在你的浏览器里；随行动发送给本游戏服务器转发给你的接口，服务器不保存。', 24, '61.8%', 'pv-api-note');
+    const keyNote = label('Key 只保存在你的浏览器里；随行动发送给本游戏服务器转发给你的接口，服务器不保存。', 24, '71%', 'pv-api-note');
     keyNote.style.height = '4%';
 
+    // 反馈行与 keyNote 同槽：有反馈时暂时盖住小字，免得为一行提示硬挤版面
     const notice = make('div', 'pv-text pv-api-notice');
     notice.style.left = '27%';
-    notice.style.top = '66.2%';
+    notice.style.top = '71%';
     notice.style.width = '46%';
     notice.style.height = '3.4%';
     notice.style.zIndex = ZOFF + 2;
     notice.style.fontSize = cqw(28, canvasWidth);
     page.append(notice);
 
-    const showNotice = (message) => { notice.textContent = message; };
+    const showNotice = (message) => {
+      notice.textContent = message;
+      keyNote.style.visibility = message ? 'hidden' : 'visible';
+    };
 
     const btnRow = make('div', 'pv-api-actions');
     btnRow.style.zIndex = ZOFF + 3;
-    const saveBtn = make('button', 'pv-btn pv-api-btn');
+    const saveBtn = make('button', 'pv-btn pv-api-btn pv-art-btn');
     saveBtn.type = 'button';
     saveBtn.textContent = '保存';
+    saveBtn.style.backgroundImage = ART_BTN_BG;
     saveBtn.addEventListener('click', () => {
       const baseUrl = urlInput.value.trim();
       const apiKey = keyInput.value.trim();
@@ -1154,9 +1163,10 @@
       lsSet(CUSTOM_API_KEY, JSON.stringify({ base_url: baseUrl, api_key: apiKey, model: model }));
       showNotice('已保存。之后的行动会用这个接口调用。');
     });
-    const clearBtn = make('button', 'pv-btn pv-api-btn');
+    const clearBtn = make('button', 'pv-btn pv-api-btn pv-art-btn');
     clearBtn.type = 'button';
     clearBtn.textContent = '清除';
+    clearBtn.style.backgroundImage = ART_BTN_BG;
     clearBtn.addEventListener('click', () => {
       try { window.localStorage.removeItem(CUSTOM_API_KEY); } catch (error) { /* 隐私模式忽略 */ }
       urlInput.value = ''; keyInput.value = ''; modelInput.value = '';
@@ -1168,24 +1178,29 @@
     // ── 分组归拢与魔搭模型选择 ──────────────────────────────────────────
     customGroup.append(labelUrl, labelKey, labelModel, urlInput.parentElement, keyInput.parentElement, modelInput.parentElement, keyNote, notice, btnRow);
 
-    const msModelLabel = label('使用模型', 34, '48.5%');
+    const msModelLabel = label('使用模型', 34, '57%');
     const msField = make('div', 'pv-api-field');
-    msField.style.top = '51.3%';
+    msField.style.top = '59.7%';
     msField.style.zIndex = ZOFF + 3;
     const msSelect = make('select', 'pv-api-input pv-api-select');
     msSelect.disabled = true;
     msSelect.append(new Option('默认模型', ''));
     msField.append(msSelect);
-    const msNote = label('用你自己的魔搭额度调用所选模型；不选则用默认模型。已保存自定义接口时，优先使用自定义接口。', 24, '58.5%', 'pv-api-note');
+    const msNote = label('用你自己的魔搭额度调用所选模型；不选则用默认模型。已保存自定义接口时，优先使用自定义接口。', 24, '66.5%', 'pv-api-note');
     msNote.style.height = '5%';
+    // 反馈行与 msNote 同槽（同自定义页口径）
     const msNotice = make('div', 'pv-text pv-api-notice');
     msNotice.style.left = '27%';
-    msNotice.style.top = '66.2%';
+    msNotice.style.top = '66.5%';
     msNotice.style.width = '46%';
     msNotice.style.height = '3.4%';
     msNotice.style.zIndex = ZOFF + 2;
     msNotice.style.fontSize = cqw(28, canvasWidth);
     msGroup.append(msModelLabel, msField, msNote, msNotice);
+    const showMsNotice = (message) => {
+      msNotice.textContent = message;
+      msNote.style.visibility = message ? 'hidden' : 'visible';
+    };
 
     const loadMsModels = () => {
       fetch('/oauth/models', { credentials: 'same-origin' })
@@ -1197,7 +1212,7 @@
           (data.models || []).forEach((id) => msSelect.append(new Option(id, id)));
           msSelect.value = data.selected || '';
           msSelect.disabled = false;
-          if (customApiPrefs()) msNotice.textContent = '你已保存自定义接口，当前优先使用它；清除后魔搭登录生效。';
+          if (customApiPrefs()) showMsNotice('你已保存自定义接口，当前优先使用它；清除后魔搭登录生效。');
         })
         .catch(() => { msSelect.disabled = true; });
     };
@@ -1211,11 +1226,11 @@
       })
         .then((resp) => (resp.ok ? resp.json() : null))
         .then((res) => {
-          msNotice.textContent = res && res.ok
+          showMsNotice(res && res.ok
             ? '已切换，后续行动将使用：' + (model || ('默认（' + res.effective + '）'))
-            : '切换失败，请稍后再试。';
+            : '切换失败，请稍后再试。');
         })
-        .catch(() => { msNotice.textContent = '切换失败，请稍后再试。'; });
+        .catch(() => { showMsNotice('切换失败，请稍后再试。'); });
     });
 
     let storedTab = null;
