@@ -55,7 +55,7 @@
 // 开场加载门（2026-11-28 重写）：主页要用到的图片全部「下载 + 解码」完成、正文字体就绪后，
 // 才揭开加载盖，整页一次出现——不会再看到大图从上往下一截截刷出来。
 // 揭盖后在空闲时把游戏页/个人信息/设置的图片也预热好，切页时同样不闪。
-// 15 秒兜底；脚本出错立即揭盖，绝不把人关在外面。
+// 25 秒兜底；脚本出错立即揭盖，绝不把人关在外面。
 (function () {
   var cover = document.getElementById('boot-cover');
   if (!cover) return;
@@ -91,32 +91,47 @@
       im.src = u;
     });
   }
+  // spec 里由脚本动态生成的图（弹窗底框、个人信息页等不在 DOM 里，查不到 background）
+  var PACK_OF = { 'spec-settings-data': 'assets/pages/settings/', 'spec-profile-data': 'assets/pages/profile/' };
+  function specUrls(id) {
+    var out = [];
+    try {
+      (function walk(v) {
+        if (!v || typeof v !== 'object') return;
+        if (Array.isArray(v)) { v.forEach(walk); return; }
+        Object.keys(v).forEach(function (k) {
+          if (k === 'asset' && typeof v[k] === 'string') out.push(PACK_OF[id] + v[k].replace(/^assets\//, ''));
+          else walk(v[k]);
+        });
+      })(JSON.parse(document.getElementById(id).textContent || '{}'));
+    } catch (e) {}
+    return out;
+  }
+  function abs(u) { try { return new URL(u, location.href).href; } catch (e) { return u; } }
+  // 揭盖前必须就绪：主页 + 游戏页外框 + 全部弹窗/设置美术 + 字体（约 4 MB）。
+  // 揭盖后空闲时再预热：个人信息页（头像/物品/技能图标）——浏览器会缓存，之后打开不再等。
+  var must = new Set();
+  urlsIn(document.getElementById('screen')).forEach(function (u) { must.add(abs(u)); });
+  specUrls('spec-settings-data').forEach(function (u) { must.add(abs(u)); });
+  var rest = specUrls('spec-profile-data').map(abs).filter(function (u) { return !must.has(u); });
   function warmRest() {
-    var done = urlsIn(document.getElementById('view-home'));
-    var rest = Array.from(urlsIn(document.getElementById('screen'))).filter(function (u) { return !done.has(u); });
-    // 弹窗/个人信息里由 spec 动态生成的图：从三页 spec 里收集
-    var PACK_OF = { 'spec-settings-data': 'assets/pages/settings/', 'spec-profile-data': 'assets/pages/profile/' };
-    Object.keys(PACK_OF).forEach(function (id) {
-      try {
-        (function walk(v) {
-          if (!v || typeof v !== 'object') return;
-          if (Array.isArray(v)) { v.forEach(walk); return; }
-          Object.keys(v).forEach(function (k) {
-            if (k === 'asset' && typeof v[k] === 'string') rest.push(PACK_OF[id] + v[k].replace(/^assets\//, ''));
-            else walk(v[k]);
-          });
-        })(JSON.parse(document.getElementById(id).textContent || '{}'));
-      } catch (e) {}
-    });
     var i = 0;
     (function next() { if (i < rest.length) decodeOne(rest[i++]).then(next); })();
   }
+  var text = cover.querySelector('.boot-text');
   try {
-    var font = document.fonts && document.fonts.load ? document.fonts.load('500 16px "Noto Serif SC"', '调查员') : Promise.resolve();
-    var jobs = Array.from(urlsIn(document.getElementById('view-home'))).map(decodeOne).concat([font]);
-    Promise.race([Promise.allSettled(jobs), new Promise(function (r) { setTimeout(r, 15000); })]).then(reveal);
+    var font = document.fonts && document.fonts.load
+      ? Promise.all([document.fonts.load('500 16px "Noto Serif SC"', '调查员'), document.fonts.load('900 16px "Noto Serif SC"', '调查员')])
+      : Promise.resolve();
+    var list = Array.from(must), done = 0, total = list.length + 1;
+    var tick = function () {
+      done += 1;
+      if (text) text.textContent = '门缝里透出微光…… ' + Math.min(100, Math.round(done / total * 100)) + '%';
+    };
+    var jobs = list.map(function (u) { return decodeOne(u).then(tick); }).concat([font.then(tick, tick)]);
+    Promise.race([Promise.allSettled(jobs), new Promise(function (r) { setTimeout(r, 25000); })]).then(reveal);
   } catch (e) { reveal(); }
-  setTimeout(reveal, 16000);
+  setTimeout(reveal, 26000);
 })();
 </script>
 </body>

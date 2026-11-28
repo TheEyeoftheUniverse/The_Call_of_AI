@@ -302,6 +302,7 @@ def _quota_record(keys: list) -> None:
 
 
 FRONTEND_PORT = int(os.environ.get("WIRING_PORT") or 8900)
+STATIC_NOSTORE = (os.environ.get("TCOAI_STATIC_NOSTORE") or "0").strip() in ("1", "true", "yes")
 ENGINE_PORT = int(os.environ.get("WIRING_ENGINE_PORT") or 8901)
 ENGINE_HOST = "127.0.0.1"
 
@@ -668,6 +669,23 @@ class FrontendHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "not found"})
             return
 
+        # 缓存：图片/音视频/字体（assets/）浏览器与 CDN 缓存 1 天、过期后后台再校验；
+        # 页面与脚本每次用 ETag 校验（没改就 304，不重下）。本地开发设 TCOAI_STATIC_NOSTORE=1 关掉缓存。
+        stat = os.stat(full)
+        etag = f'W/"{int(stat.st_mtime)}-{stat.st_size}"'
+        if STATIC_NOSTORE:
+            cache_control = "no-store"
+        elif rel.startswith("assets/"):
+            cache_control = "public, max-age=86400, stale-while-revalidate=604800"
+        else:
+            cache_control = "no-cache"
+        if not STATIC_NOSTORE and etag in (self.headers.get("If-None-Match") or ""):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache_control)
+            self.end_headers()
+            return
+
         with open(full, "rb") as handle:
             data = handle.read()
 
@@ -691,7 +709,9 @@ class FrontendHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", _content_type(full))
         self.send_header("Content-Length", str(len(chunk)))
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
+        if not STATIC_NOSTORE:
+            self.send_header("ETag", etag)
         if partial:
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
         if not self._has_session_cookie():
