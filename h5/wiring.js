@@ -719,6 +719,10 @@
       if (isPlainObject(data.game_state)) S.gameState = data.game_state;
       const after = window.Horror ? window.Horror.snapshot(S.gameState, S.mapData) : null;
       if (window.Horror && before && after) window.Horror.prepareTurn(before, after);
+      // BGM 与演出同拍：追逐态在叙述流出前就已落进 S.gameState，此刻切歌才是
+      // 「追逐正式开始」的时点；等流式播完再切会慢一整轮（2026-11-28 主开发者报障）。
+      // 结局同理：本轮已定结局就先淡出，setGameOver 处会再收一次（幂等）。
+      if (data.game_over) { if (window.Bgm) window.Bgm.end(); } else syncBgm();
 
       const narrative = data.narrative;
       const effects = Array.isArray(data.theatrical_effects) ? data.theatrical_effects : [];

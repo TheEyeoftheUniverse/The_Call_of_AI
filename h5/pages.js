@@ -2058,7 +2058,7 @@
     }
   }
 
-  // 只有开局前的角色卡预览可编辑:对局中姓名行不可点、羽毛笔隐藏、姓名在框内居中。
+  // 只有开局前的角色卡预览可编辑:对局中姓名行不可点、羽毛笔隐藏、姓名左对齐。
   function syncNameEditMode() {
     if (!profileNameRow) return;
     const editable = !!cardPreview;
