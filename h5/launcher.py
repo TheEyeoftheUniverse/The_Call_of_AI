@@ -768,7 +768,7 @@ def main() -> int:
             flush=True,
         )
 
-    httpd = ThreadingHTTPServer(("0.0.0.0", FRONTEND_PORT), FrontendHandler)
+    httpd = ThreadingHTTPServer((os.environ.get("WIRING_HOST") or "0.0.0.0", FRONTEND_PORT), FrontendHandler)
     httpd.daemon_threads = True
     front = threading.Thread(target=httpd.serve_forever, name="tcoai-front", daemon=True)
     front.start()
