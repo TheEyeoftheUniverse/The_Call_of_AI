@@ -31,7 +31,7 @@
     "game_state/pursuit.py": "9478d063e8f1e6e91c8ee07549552629f9acb81ee9f6cd70f5cf5acb50970c9a",
     "game_state/registry.py": "b00a8a9ee19b7141679fc643ac570bbdee1ed379507bb2fee37189ad3c1cadc4",
     "game_state/save_store.py": "b0a17e427c9dbc8858e341358427ef8c87990a3ffaea649a4ebcc8b91c0a823a",
-    "game_state/session_manager.py": "83050bf2c2cb5afc3d9445ef3abfc4726b9b8ea49d9d168bf2c77fff34989146",
+    "game_state/session_manager.py": "1e5046dd26c9f713b373ef3e13e7754c8966086b96633f815f26150c60c2e31f",
     "game_state/texts.py": "43f37c230d3eba75592d48d88399358d0b97715baa26905be7662b0318fcc087",
     "main.py": "b8b6cae9d0bafff816b6d6536a6de5a62ce20abd7ebee6e812bae8dfce245275",
     "tools/check_engine.py": "d8e37614c02b83802f330c731b81562e255949e16deb5f9e4c1d00a1ea3b324c",

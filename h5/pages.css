@@ -681,7 +681,7 @@
 @keyframes fx-rise { 0% { opacity: 0; translate: 0 1.2cqw; filter: blur(.5cqw); } 100% { opacity: 1; translate: 0 0; filter: none; } }
 #view-home > .pv-group.fx-enter { animation: none !important; }
 #view-home > .pv-group.fx-enter > .pv-btn { animation: fx-burn 1000ms cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(var(--fx-i, 0) * 130ms + 120ms); }
-#view-home > .pv-group.fx-enter > :not(.pv-btn) { animation: fx-rise 600ms ease-out both; animation-delay: calc(var(--fx-i, 0) * 130ms + 520ms); }
+#view-home > .pv-group.fx-enter > :not(.pv-btn) { animation: fx-rise 600ms ease-out backwards; animation-delay: calc(var(--fx-i, 0) * 130ms + 520ms); }
 #view-home > .pv-group.is-disabled.fx-enter { opacity: .42; }
 
 /* 「更多」：放大的透明点击区 */

@@ -796,8 +796,15 @@
     return Number.isFinite(floor) ? floor : 0;
   }
 
+  // 结局已触发（或本局已结束）：地图整体锁死，任何地点都不能再点
+  function endingReached() {
+    const flags = S.gameState && S.gameState.world_state && S.gameState.world_state.flags;
+    return !!S.gameOver || !!(flags && flags.ending_phase);
+  }
+
   function reachableSet(mapData) {
     const set = new Set();
+    if (endingReached()) return set;
     const current = mapData && mapData.current_location;
     if (Array.isArray(mapData && mapData.reachable)) {
       mapData.reachable.forEach((key) => set.add(key));

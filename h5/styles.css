@@ -245,3 +245,6 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 /* 查看详情（hold）：概要放宽到 4 行，底部提示「点击任意处关闭」 */
 .acq-card.is-detail .acq-summary{-webkit-line-clamp:4}
 .acq-hint{display:none;font-size:2.5cqw;letter-spacing:.16em;color:rgba(226,207,174,.62);margin-top:.6cqw;text-shadow:0 .15cqw .3cqw rgba(0,0,0,.8)}
+
+/* 客厅管家激活 / 异常态：放大并贴底裁切，画面里最多只留到它的肩膀 */
+.scene-layer[data-key="living_room_abnormal"],.scene-layer[data-key="living_room_active"],.scene-layer[data-key="living_room_active_soft"]{background-size:auto 135%;background-position:center 100%}

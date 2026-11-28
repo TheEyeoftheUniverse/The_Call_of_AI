@@ -80,6 +80,7 @@
       else if (reduced()) next.style.transitionDuration = '1200ms';
       else next.style.removeProperty('transition-duration');
       next.style.backgroundImage = 'url("' + url + '")';
+      next.dataset.key = key;   // 个别图需要单独裁切（管家激活态只露到肩膀）
       next.classList.add('is-on');
       layers[sceneFront].classList.remove('is-on');
       sceneFront = 1 - sceneFront;
@@ -475,7 +476,14 @@
       if (!visited.length) seq.push('living_room_abnormal', 'peek', 'living_room_active');
       const face = run.kind === 'peek' ? 'peek' : 'living_room_active';
       const e = Fx();
-      run.montage = e ? e.montage(seq, { face, max: seq.length, burstMs: 9500 }) : null;
+      // 闪图的同时，「你看见了」「看见你了」满屏乱闪（任意位置、大小、角度）
+      const words = run.kind === 'peek'
+        ? ['它看见你了', '看见你了', '你看见了', '门缝', '看见']
+        : ['你看到了', '看见你了', '你看见了', '它在看', '看见'];
+      run.montage = e ? Promise.all([
+        e.montage(seq, { face, max: seq.length, burstMs: 9500 }),
+        e.flashWords ? e.flashWords(words, 9500) : null
+      ]) : null;
       if (e) {
         e.corruptUI(2); run.level = 2;
         // 走马灯期间整屏一阵接一阵地抖（单次 quake 拉长会变成慢摇，所以连续触发）
@@ -529,6 +537,8 @@
       await sleep(300);
     }
     eff.reset({ keepWarm: run.kind === 'escape' });      // 结局弹窗前恢复干净界面
+    // 疯了之后界面文字不再可靠：地图名、节点、弹窗里长期掺着乱码，回主页时复原
+    if (!soft && eff.taintUI && (run.kind === 'gaze' || run.kind === 'peek' || run.kind === 'san_zero')) eff.taintUI();
     endingRun = null;
     sceneOverride = null;
   }

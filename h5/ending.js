@@ -543,9 +543,96 @@
     if (sanWatch.timer) { clearTimeout(sanWatch.timer); sanWatch.timer = 0; }
   }
 
+  // ── 走马灯期间满屏乱闪的字（「你看见了」「看见你了」……）──────────────
+  // 每 90–220ms 在随机位置冒出一个字块：随机大小、角度、颜色，夹杂乱码，存活 120–520ms；
+  // 期间偶尔整屏反相一下、心跳越来越密。返回 Promise（durationMs 后结束并清场）。
+  function flashWords(words, durationMs) {
+    if (reduced()) return Promise.resolve();
+    const list = (Array.isArray(words) && words.length) ? words : ['看见你了'];
+    const root = layer('ending-words', 'ending-words');
+    root.replaceChildren();
+    const started = Date.now();
+    const total = durationMs || 9000;
+    let beat = 0;
+    return new Promise((resolve) => {
+      const spawn = () => {
+        const t = Date.now() - started;
+        if (t >= total || !root.isConnected) {
+          root.remove();
+          screen.classList.remove('is-ending-invert');
+          resolve();
+          return;
+        }
+        const k = t / total;                       // 0 → 1，越往后越密、越大
+        const n = 1 + (Math.random() < 0.35 + k * 0.5 ? 1 : 0) + (k > 0.6 && Math.random() < 0.5 ? 1 : 0);
+        for (let i = 0; i < n; i += 1) {
+          const w = document.createElement('span');
+          w.className = 'ew-word tone-' + Math.floor(Math.random() * 3);
+          const raw = list[Math.floor(Math.random() * list.length)];
+          w.textContent = Math.random() < 0.3 ? glitchString(raw) : raw;
+          const size = 5 + Math.random() * (9 + k * 14);   // cqw
+          w.style.fontSize = size.toFixed(1) + 'cqw';
+          w.style.left = (Math.random() * 82 - 4).toFixed(1) + '%';
+          w.style.top = (Math.random() * 90 - 2).toFixed(1) + '%';
+          w.style.rotate = ((Math.random() - 0.5) * (30 + k * 40)).toFixed(1) + 'deg';
+          if (Math.random() < 0.25) w.style.writingMode = 'vertical-rl';
+          root.append(w);
+          setTimeout(() => w.remove(), 120 + Math.random() * 400);
+        }
+        if (Math.random() < 0.06 + k * 0.08) {
+          screen.classList.add('is-ending-invert');
+          setTimeout(() => screen.classList.remove('is-ending-invert'), 70 + Math.random() * 60);
+        }
+        if (t >= beat) {
+          if (window.Sfx) window.Sfx.play('heartbeat', { volume: 0.7 + k * 0.3 });
+          buzz([40, 40, 60]);
+          beat = t + Math.max(380, 1300 - k * 950);
+        }
+        setTimeout(spawn, Math.max(60, 220 - k * 150) * (0.6 + Math.random() * 0.6));
+      };
+      spawn();
+    });
+  }
+
+  // ── 疯狂之后：界面文字长期掺着乱码（地图名、节点名、输入框、结局弹窗），
+  // 每 350ms 换一次乱码位置；玩家离开游戏页（回主页 / 新开局）时自动复原并停止。
+  let taintTimer = 0;
+  let taintJobs = [];
+  function taintTargets() {
+    const sel = '#map-nameplate, #map-inner .node-label, .pv-dialog-title, .pv-dialog-body p, #view-profile .pv-text';
+    return Array.from(screen.querySelectorAll(sel)).filter((el) => el.childElementCount === 0 && el.textContent.trim());
+  }
+  function taintUI(ratio) {
+    if (reduced()) return;
+    const r = ratio || 0.22;
+    untaintUI();
+    const input = document.getElementById('action-input');
+    const tick = () => {
+      if (reduced() || (screen.dataset.view && screen.dataset.view !== 'game' && screen.dataset.view !== 'profile')) {
+        untaintUI();
+        return;
+      }
+      taintTargets().forEach((el) => {
+        let job = taintJobs.find((j) => j.el === el);
+        if (!job) { job = { el, original: el.textContent }; taintJobs.push(job); }
+        const arr = Array.from(job.original);
+        el.textContent = arr.map((ch) => (ch.trim() && Math.random() < r
+          ? GLITCH_CHARS[Math.floor(Math.random() * GLITCH_CHARS.length)] : ch)).join('');
+      });
+      if (input) input.placeholder = glitchString('你看见了');
+      taintTimer = setTimeout(tick, 350);
+    };
+    tick();
+  }
+  function untaintUI() {
+    if (taintTimer) { clearTimeout(taintTimer); taintTimer = 0; }
+    taintJobs.forEach((j) => { if (j.el.isConnected) j.el.textContent = j.original; });
+    taintJobs = [];
+  }
+
   // 游戏中切到弱化:立刻撤掉污染
   window.addEventListener('tcoai:reduce-horror', () => {
-    if (reduced()) clearCorruption();
+    if (reduced()) { clearCorruption(); untaintUI(); }
   });
 
   window.EndingFx = {
@@ -567,6 +654,9 @@
     eraseParagraphs,
     eraseMapLabels,
     watchSan,
-    stopLowSan
+    stopLowSan,
+    flashWords,
+    taintUI,
+    untaintUI
   };
 })();

@@ -1231,7 +1231,8 @@
                     }
                 },
                 "display_name": "疯狂结局",
-                "overlay_text": "你的意识已被吞噬。"
+                "overlay_text": "你的意识已被吞噬。",
+                "san_to_zero": true
             },
             "amnesia": {
                 "description": "你举起刀，让那冒着寒光的，过分锋利的尖对准你的心脏。",
@@ -1250,7 +1251,8 @@
                     }
                 },
                 "display_name": "凝视结局",
-                "overlay_text": "你不该看的。"
+                "overlay_text": "你不该看的。",
+                "san_to_zero": true
             },
             "escaped": {
                 "description": "逃脱结局：仪式焚毁后，进入纯黑地洞，脱离中间带。",

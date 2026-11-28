@@ -1721,6 +1721,9 @@ class SessionManager:
                     "success": result["success"],
                     "san_loss": result["san_loss"],
                 }
+            # 永久疯狂类结局：检定之后理智直接归零（模组在结局配置里声明 san_to_zero）
+            if self._get_ending_config(state, ending_id).get("san_to_zero"):
+                state.setdefault("player", {})["san"] = 0
             world_flags["ending_phase"] = "triggered"
             world_flags["ending_id"] = ending_id
             world_flags["ending_variant"] = variant
