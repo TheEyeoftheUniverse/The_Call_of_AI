@@ -26,6 +26,7 @@ from .ai_layers.unified_apply import (
     validate_rule_proposals,
     apply_rule_overlay,
 )
+from .ai_layers.repetition import find_repeated_sentences
 from .webui.server import create_trpg_app, start_webui_server
 
 import json
@@ -623,6 +624,123 @@ class TheCallOfAIPlugin:
             else:
                 self._finish_progress_step(session_id, sk, step_cache.get("metrics", {}), "已缓存")
 
+    # ------------------------------------------------------------------
+    # 一层复查硬闸（review-gate）：复查缺失/没改稿/与大段历史重复时让模型修正一次
+    # ------------------------------------------------------------------
+    def _collect_repetition_exempt_texts(self, module_data: dict, history: list, player_input: str) -> list[str]:
+        """收集「不算主持人复读」的固定文字：模组地点/结局/微场景原文 + 玩家自己的输入。"""
+        texts: list[str] = []
+
+        def walk(node):
+            if isinstance(node, str):
+                texts.append(node)
+            elif isinstance(node, dict):
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, (list, tuple)):
+                for value in node:
+                    walk(value)
+
+        locations = (module_data or {}).get("locations") or {}
+        for loc in locations.values():
+            if isinstance(loc, dict):
+                texts.append(str(loc.get("description") or ""))
+                blocked = loc.get("first_entry_blocked")
+                if isinstance(blocked, dict):
+                    texts.append(str(blocked.get("text") or ""))
+        walk((module_data or {}).get("endings") or {})
+        walk((module_data or {}).get("micro_scenes") or {})
+        texts.append(str(player_input or ""))
+        for message in history or []:
+            if isinstance(message, dict) and message.get("role") == "user":
+                texts.append(str(message.get("content") or ""))
+        return [text for text in texts if text.strip()]
+
+    async def apply_review_gate(
+        self,
+        session_id: str,
+        result: dict,
+        history: list,
+        module_data: dict,
+        player_input: str = "",
+        custom_api: dict | None = None,
+    ) -> dict:
+        """一层复查硬闸：复查块缺失/格式错、只报问题不给修改稿、与前文大段重复 → 修正一次。
+
+        返回 {"final_text", "issues", "repaired", "repeated", "status"}；修正失败不抛错，
+        保留原正文，这一轮照常结算。
+        """
+        started = time.perf_counter()
+        status = str(result.get("review_status") or "missing")
+        review = result.get("review") if isinstance(result.get("review"), dict) else {}
+        fails = {
+            key: str(entry.get("note") or "")
+            for key, entry in review.items()
+            if isinstance(entry, dict) and entry.get("result") == "fail"
+        }
+        final_text = str(result.get("final_text") or "")
+        issues: list[str] = []
+        if status in ("missing", "invalid"):
+            issues.append("复查段缺失或格式错误：请重新逐条复查")
+        if fails and not result.get("review_rewrote"):
+            for key, note in fails.items():
+                issues.append(f"{key}：{note or '复查未通过'}，但没有给出修改稿")
+        history_texts = [
+            str(message.get("content") or "")
+            for message in (history or [])
+            if isinstance(message, dict) and message.get("role") == "assistant"
+        ][-4:]
+        exempt_texts = self._collect_repetition_exempt_texts(module_data, history, player_input)
+        repeated = find_repeated_sentences(final_text, history_texts, exempt_texts)
+        issues.extend(f"与前文重复，换一种写法：「{sentence}」" for sentence in repeated)
+
+        repaired = "no"
+        if issues:
+            self._start_progress_step(session_id, "story", "复查修正中")
+            repair = {}
+            try:
+                repair = await asyncio.wait_for(
+                    self.unified_ai.repair_text(
+                        str(result.get("prompt") or ""), final_text, issues, custom_api=custom_api,
+                    ),
+                    timeout=45,
+                )
+            except Exception as exc:  # noqa: BLE001 —— 修正失败只记日志，不拖垮这一轮
+                logger.warning(f"[The Call of AI] 一层复查修正失败: {exc}")
+            if isinstance(repair, dict) and repair.get("ok") and str(repair.get("final_text") or "").strip():
+                final_text = str(repair["final_text"]).strip()
+                repaired = "yes"
+                left = find_repeated_sentences(final_text, history_texts, exempt_texts)
+                if left:
+                    logger.info(f"[The Call of AI] 一层复查修正后仍有重复（只记日志）: {left}")
+            else:
+                repaired = "failed"
+            try:
+                _metric = (
+                    self.unified_ai.pop_call_metric(f"{session_id}:unified")
+                    if hasattr(self.unified_ai, "pop_call_metric")
+                    else {}
+                )
+            except Exception:
+                _metric = {}
+            try:
+                self._finish_progress_step(session_id, "story", _metric, "复查修正完成")
+            except Exception:
+                logger.debug("[The Call of AI] 一层复查进度步骤收尾失败（忽略）")
+
+        elapsed = time.perf_counter() - started
+        logger.info(
+            f"[一层复查] status={status} fails={sorted(fails)} repeated={len(repeated)} "
+            f"repaired={repaired} elapsed={elapsed:.1f}s"
+        )
+        return {
+            "final_text": final_text,
+            "issues": issues,
+            "repaired": repaired,
+            "repeated": len(repeated),
+            "status": status,
+        }
+
     async def _process_action_core(self, session_id: str, player_input: str, history: list, move_to: str = None, retry_from: str = None, custom_api: dict | None = None, merge_mode: bool = False, round_limit: int = 0) -> dict:
         """核心三层AI处理，返回结构化结果。可被 AstrBot 消息处理和 WebUI API 共同调用。
 
@@ -789,6 +907,22 @@ class TheCallOfAIPlugin:
                     self._finish_progress_step(session_id, "story", _metric, "统一AI处理完成")
                 except Exception:
                     logger.debug("[The Call of AI] 一层模式进度步骤收尾失败（忽略）")
+
+                # 复查硬闸（review-gate）：复查段缺失/格式错、只报问题不给修改稿、与前文大段重复
+                # → 每轮最多修正一次；修正失败保留原正文，不影响这一轮结算。
+                _gate = await self.apply_review_gate(
+                    session_id,
+                    result,
+                    history,
+                    module_data,
+                    player_input=cache.get("player_input") or player_input,
+                    custom_api=custom_api,
+                )
+                if _gate.get("repaired") == "yes":
+                    result["final_text"] = _gate.get("final_text") or result.get("final_text") or ""
+                logger.info(
+                    f"[The Call of AI] 一层复查闸门: issues={_gate.get('issues')} repaired={_gate.get('repaired')}"
+                )
 
                 hard_changes = {}
                 _dropped = []

@@ -21,6 +21,10 @@
     "review": dict,            # 复查块 {item_id: {"result": pass|fail, "quote": str, "note": str}}
     "raw_response": str,       # 模型原始输出（诊断/日志用）
     "provider": str|None,      # 实际用的 provider（failover 后）
+    "prompt": str,             # 本轮已发出的完整 prompt（复查修正拿它当前缀）
+    "review_status": str,      # ok / missing / invalid（复查块是否存在且格式对）
+    "review_raw": str,         # 复查块原文前 400 字（诊断用）
+    "review_rewrote": bool,    # final_text 是否来自复查块（即模型给了修改稿）
   }
 解析失败 → ok=False，final_text 仍回第二段正文（降级不崩轮，清单「故障与重试」）。
 """
@@ -68,6 +72,20 @@ REVIEW_ITEMS = [
     ("knowledge_boundary", "知识边界：NPC 没说出她不该知道的事"),
     ("finalize", "定稿：全过则 final_text 留空；有问题只改问题句后输出完整定稿"),
 ]
+
+# 复查修正的尾部提示：前缀就是本轮已发出的完整 prompt（逐字节相同，可命中前缀缓存），
+# 只在尾部追加这一节，让模型只改问题句、交回完整正文。
+REPAIR_PROMPT_TAIL = """\
+## 复查修正（本轮正文已写好，现在只做复查与修正）
+你刚才写的本轮正文如下：
+<<<
+{draft_text}
+>>>
+程序发现的问题：
+{issues}
+请按复查条目逐条检查这段正文（条目同上文「输出格式」里的复查块），并修正上面列出的问题。
+只输出一个 ```json 代码块：{{"fails": {{"条目ID": "问题说明"}}, "final_text": "改好后的完整正文"}}。
+final_text 必须是完整正文：不改动没有问题的句子，不新增情节、不改变检定结果与已发生的事；只改有问题的句子。"""
 
 DEFAULT_SYSTEM_PROMPT = """\
 你是《克苏鲁的呼唤》第七版跑团的主持人（KP）。你的职责是公正地运行这份剧本，而不是取悦玩家。
@@ -701,11 +719,21 @@ class UnifiedAI:
         try:
             obj = json.loads(data)
         except (json.JSONDecodeError, ValueError):
-            logger.warning("[UnifiedAI] review block JSON parse failed")
+            logger.warning("[UnifiedAI] review block JSON parse failed; raw=%s", data[:200])
             return {}
         if not isinstance(obj, dict):
             return {}
         return obj if isinstance(obj, dict) else {}
+
+    def _review_status(self, review_raw: str, review_obj: dict) -> str:
+        """复查块状态：ok（解析成功且结构对）/ missing（没有复查块）/ invalid（解析失败或结构不对）。"""
+        if not str(review_raw or "").strip():
+            return "missing"
+        if not review_obj:
+            return "invalid"
+        if isinstance(review_obj.get("fails"), dict) or isinstance(review_obj.get("items"), dict):
+            return "ok"
+        return "invalid"
 
     # ------------------------------------------------------------------
     # provider 调用（照 RuleAI 的 failover 模式）
@@ -802,6 +830,34 @@ class UnifiedAI:
             }
         return review
 
+    async def repair_text(
+        self,
+        base_prompt: str,
+        draft_text: str,
+        issues: list[str],
+        custom_api: dict | None = None,
+    ) -> dict:
+        """复查修正：在已发出的 prompt 尾部追加一节，让模型只改问题句并交完整正文。
+
+        返回 {"ok", "fails", "final_text"}；final_text 非空且解析成功才算 ok。
+        """
+        issue_lines = "\n".join(f"- {str(item).strip()}" for item in (issues or []) if str(item).strip())
+        prompt = str(base_prompt or "").rstrip() + "\n\n" + REPAIR_PROMPT_TAIL.format(
+            draft_text=str(draft_text or "").strip(),
+            issues=issue_lines or "- （无）",
+        )
+        raw, _provider = await self._call_provider(prompt, custom_api=custom_api)
+        obj = self._parse_review(raw)
+        fails = obj.get("fails")
+        final_text = re.sub(
+            r"^\s*#{1,6}\s*第[一二三]段[^\n]*$", "", str(obj.get("final_text") or ""), flags=re.MULTILINE
+        ).strip()
+        return {
+            "ok": bool(obj) and bool(final_text),
+            "fails": fails if isinstance(fails, dict) else {},
+            "final_text": final_text,
+        }
+
     # ------------------------------------------------------------------
     # 主入口
     # ------------------------------------------------------------------
@@ -816,7 +872,8 @@ class UnifiedAI:
     ) -> dict:
         """一轮 = 一次模型调用：判定块（清单 B+27+rule_proposals）+ 正文 + 复查块。
 
-        返回结构见模块 docstring（ok / judgment / final_text / review / raw_response / provider）。
+        返回结构见模块 docstring（ok / judgment / final_text / review / raw_response / provider
+        / prompt / review_status / review_raw / review_rewrote）。
         """
         self._load_prompts()
         pre = self._normalize_prepass(program_prepass or {})
@@ -828,14 +885,17 @@ class UnifiedAI:
 
         judgment_raw, body_text, review_raw = self._split_segments(raw)
         judgment = self._try_parse_json(judgment_raw)
-        review_obj = self._parse_review(review_raw)
+        review_obj = self._parse_review(review_raw) if str(review_raw or "").strip() else {}
         review = self._normalize_review(review_obj, body_text)
+        review_status = self._review_status(review_raw, review_obj)
+        if review_status == "missing":
+            logger.warning("[UnifiedAI] review block missing")
 
-        final_text = re.sub(
+        review_final_text = re.sub(
             r"^\s*#{1,6}\s*第[一二三]段[^\n]*$", "", str(review_obj.get("final_text") or ""), flags=re.MULTILINE
         ).strip()
-        if not final_text:
-            final_text = body_text
+        review_rewrote = bool(review_final_text)
+        final_text = review_final_text or body_text
 
         ok = bool(judgment)
         return {
@@ -845,6 +905,10 @@ class UnifiedAI:
             "review": review,
             "raw_response": raw,
             "provider": used_provider,
+            "prompt": prompt,
+            "review_status": review_status,
+            "review_raw": str(review_raw or "")[:400],
+            "review_rewrote": review_rewrote,
         }
 
 
