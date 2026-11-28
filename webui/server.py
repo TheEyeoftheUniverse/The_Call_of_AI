@@ -151,6 +151,13 @@ async def _free_port(port: int) -> bool:
     return await _is_port_available(port)
 
 
+def _sancheck_source_name(source, state) -> str:
+    """SAN 检定来源若是地点键（如 living_room），显示成地点名（客厅）。"""
+    locations = ((state or {}).get("module_data") or {}).get("locations") or {}
+    loc = locations.get(source) if isinstance(locations, dict) else None
+    return str((loc or {}).get("name") or source) if isinstance(loc, dict) else str(source)
+
+
 def create_trpg_app(plugin):
     """创建 Quart 应用，绑定 The Call of AI 插件实例"""
     import os
@@ -981,7 +988,7 @@ def create_trpg_app(plugin):
                     if sancheck_data:
                         dice_rolls.append({
                             "type": "sancheck",
-                            "label": f"SAN检定（{sancheck_data['entity_name']}）",
+                            "label": f"SAN检定（{_sancheck_source_name(sancheck_data['entity_name'], state)}）",
                             "roll": sancheck_data["roll"],
                             "threshold": sancheck_data["threshold"],
                             "success": sancheck_data["success"],
@@ -1257,7 +1264,7 @@ def create_trpg_app(plugin):
                     if sancheck_data:
                         dice_rolls.append({
                             "type": "sancheck",
-                            "label": f"SAN检定（{sancheck_data['entity_name']}）",
+                            "label": f"SAN检定（{_sancheck_source_name(sancheck_data['entity_name'], state)}）",
                             "roll": sancheck_data["roll"],
                             "threshold": sancheck_data["threshold"],
                             "success": sancheck_data["success"],

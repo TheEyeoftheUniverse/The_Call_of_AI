@@ -1540,7 +1540,8 @@
     }
     // 总览的持有物格:图与名称标签分别可点
     for (const img of profileDynamic.querySelectorAll('.pv-item-image[role="img"]')) {
-      const name = String(img.getAttribute('aria-label') || '').trim();
+      // 标记过的图 aria-label 已带「· 查看详情」后缀：优先用记下的名字，避免后缀越叠越长
+      const name = String(img.dataset.detailName || img.getAttribute('aria-label') || '').replace(/ · 查看详情$/, '').trim();
       if (name) markDetail(img, 'item', name);
     }
     for (const label of profileDynamic.querySelectorAll('.pv-item-label')) {
