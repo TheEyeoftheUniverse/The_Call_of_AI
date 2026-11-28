@@ -471,7 +471,7 @@
 }
 .pv-api-tab {
   flex: 1 1 0;
-  filter: brightness(.7) saturate(.82);
+  filter: brightness(.84) saturate(.92);
 }
 .pv-api-tab.is-active {
   filter: none;
