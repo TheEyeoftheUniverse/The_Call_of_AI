@@ -15,6 +15,7 @@
   const MODULE_KEYWORD = '门缝';
   const POLL_INTERVAL = 1000;      // 契约：1 秒轮询
   const POLL_TIMEOUT = 300000;     // 5 分钟，与引擎前端一致
+  const BUSY_PLACEHOLDER = '故事正在展开……';
 
   const S = {
     online: false,      // API 是否可用（不可用 = 纯样例演示）
@@ -26,7 +27,11 @@
     mapData: null,      // state.map_data
     busy: false,        // 等待态
     gameOver: false,    // 本局已结束：锁输入
-    streamSkip: false   // 玩家点了正文区：当前这段普通文字立即显示完
+    streamSkip: false,  // 玩家点了正文区：当前这段普通文字立即显示完
+    fastStream: false,  // 本回合用快速档（纯移动且目的地去过）
+    lastInput: '',      // 本回合玩家输入的文字（失败时放回输入框）
+    prevClues: [],      // 本回合开始时的线索（Horror.snapshot 不含这两项，单独记）
+    prevInventory: []   // 本回合开始时的持有物
   };
 
   // ── DOM 小工具 ────────────────────────────────────────────────
@@ -170,7 +175,7 @@
     if (input) {
       if (!input.dataset.placeholder) input.dataset.placeholder = input.placeholder || '';
       input.disabled = !!busy || S.gameOver;
-      input.placeholder = S.gameOver ? '本局已结束' : (busy ? '主持人正在叙述……' : input.dataset.placeholder);
+      input.placeholder = S.gameOver ? '本局已结束' : (busy ? BUSY_PLACEHOLDER : input.dataset.placeholder);
     }
     if (send) {
       send.disabled = !!busy || S.gameOver;
@@ -195,6 +200,21 @@
     }
     const screen = document.getElementById('screen');
     if (screen) screen.classList.toggle('wiring-waiting', !!busy);
+  }
+
+  // 等待中的输入框占位文字:默认「故事正在展开……」;正在重试 / 等太久时给更具体的提示
+  function updateWaitPlaceholder(started) {
+    if (!S.busy || S.gameOver) return;
+    const input = document.getElementById('action-input');
+    if (!input) return;
+    const progress = S.progress;
+    const steps = progress && Array.isArray(progress.steps) ? progress.steps : [];
+    const step = steps.find((st) => st && st.key === progress.current_step_key);
+    const label = String((step && step.label) || (progress && progress.current_step_label) || '');
+    let text = BUSY_PLACEHOLDER;
+    if (label.indexOf('重试') >= 0) text = '第一次没成功，正在重试……';
+    else if (Date.now() - started > 45000) text = '模型有点慢，再等等……';
+    input.placeholder = text;
   }
   // ── 主页：GET /modules + /save-summary ────────────────────────
   function findHomeButton(labelPrefix) {
@@ -413,10 +433,12 @@
     return tokens;
   }
 
-  // 逐字写入一个文本节点；玩家点了正文区（S.streamSkip）时把当前这段剩余文字一次性补上
-  function typeText(node, text) {
+  // 逐字写入一个文本节点；玩家点了正文区（S.streamSkip）时把当前这段剩余文字一次性补上。
+  // speed：速度系数（1 = 常规 28ms/字；0.2 = 快速档 ≈6ms/字，标点与换行同样按系数缩短）
+  function typeText(node, text, speed) {
     const chars = Array.from(String(text === undefined || text === null ? '' : text));
     if (!chars.length) return Promise.resolve();
+    const factor = typeof speed === 'number' && speed > 0 ? speed : 1;
     const host = node.appendChild(document.createTextNode(''));
     return new Promise((resolve) => {
       let i = 0;
@@ -432,7 +454,7 @@
         const ch = chars[i++];
         host.appendData(ch);
         streamScroll();
-        window.setTimeout(step, STREAM_CHAR_MS + (STREAM_EXTRA[ch] || 0));
+        window.setTimeout(step, (STREAM_CHAR_MS + (STREAM_EXTRA[ch] || 0)) * factor);
       };
       step();
     });
@@ -458,7 +480,7 @@
     for (const token of streamTokens(text)) {
       if (token.type === 'text') {
         S.streamSkip = false;      // 每段普通文字重新接受点击加速
-        await typeText(p, token.text);
+        await typeText(p, token.text, options && options.speed);
       } else if (token.type === 'echo') {
         const span = document.createElement('span');
         span.className = 'fx-echo-text';
@@ -483,6 +505,67 @@
       }
     }
     streamScroll();
+  }
+
+  // ── 失败与重试：正文灰字 + 输入回填 + 弹窗 ────────────────────
+  // 失败文案：server 用后端给玩家看的中文；timeout / network 用固定文案
+  function failureDetail(kind, detail) {
+    if (kind === 'timeout') return '模型太久没有回应。';
+    if (kind === 'network') return '网络连接中断了。';
+    const text = String(detail || '').trim();
+    // 后端偶尔会把内部异常原文塞进 error：过长 / 带换行的不往玩家面前摆
+    if (!text || text.length > 48 || text.indexOf('\n') >= 0) return '模型这一轮没有给出结果。';
+    return text;
+  }
+
+  // 失败不再静默、不干等：正文留一行灰字，玩家这一轮的话放回输入框，弹窗给「重试 / 稍后再说」
+  function showTurnFailed(kind, detail) {
+    const prose = proseNode();
+    if (prose) {
+      const line = document.createElement('p');
+      line.className = 'turn-failed';
+      line.textContent = '这一轮没有生效，世界停在原处。';
+      prose.append(line);
+      prose.scrollTop = prose.scrollHeight;
+    }
+    const input = document.getElementById('action-input');
+    if (input && S.lastInput && !S.gameOver) input.value = S.lastInput;
+
+    const actions = [
+      { label: '重试', onSelect: () => { retryTurn(); } },
+      { label: '稍后再说' }
+    ];
+    // 玩家在用自定义接口时多给一个入口（接口挂了可以自己检查 / 更换）
+    if (customApiPayload()) {
+      actions.push({ label: '检查接口', onSelect: () => { if (typeof window.tcoaiOpenCustomApi === 'function') window.tcoaiOpenCustomApi(); } });
+    }
+    dialog({
+      title: '这一轮没能完成',
+      paragraphs: [failureDetail(kind, detail), '这一轮不会消耗试玩轮数。'],
+      actions: actions
+    });
+  }
+
+  // 「重试」：/retry 用服务端缓存的这一轮输入重跑，成功后把回填的文字清掉
+  async function retryTurn() {
+    if (S.busy) return;
+    setBusy(true);
+    try {
+      const res = await api('/retry', { method: 'POST', body: withCustomApi({}) });
+      if (!res.ok) {
+        if (res.network) showTurnFailed('network');
+        else showTurnFailed('server', payloadOf(res).error);
+        return;
+      }
+      const result = await pollResult();
+      if (!result) return;
+      await handleResult(result);
+      const input = document.getElementById('action-input');
+      if (input && S.lastInput && input.value === S.lastInput) input.value = '';
+      S.lastInput = '';
+    } finally {
+      setBusy(false);
+    }
   }
 
   // ── 发送行动 → 202 + 轮询 /progress → /action/result ─────────
@@ -516,21 +599,32 @@
     }
 
     S.textTurn = !(body.move_to && !body.input);
+    // 纯地图移动、且目的地这次移动之前已经去过 → 本回合用快速档（走熟路不逐字等）
+    const dest = body.move_to && S.mapData && S.mapData.locations ? S.mapData.locations[body.move_to] : null;
+    S.fastStream = !S.textTurn && !!dest && !!dest.visited;
+    S.lastInput = body.input ? String(body.input) : '';
+    S.prevClues = cluesOf(S.gameState);
+    S.prevInventory = inventoryOf(S.gameState);
     setBusy(true, !S.textTurn);
     S.before = window.Horror ? window.Horror.snapshot(S.gameState, S.mapData) : null;
     try {
       const res = await api('/action', { method: 'POST', body: withCustomApi(body) });
       if (!res.ok) {
         const err = payloadOf(res);
-        appendLine('assistant', err.error || ('行动失败（HTTP ' + res.status + '）'));
+        // 429 / 额度用尽沿用原有做法：正文一行提示，不弹重试（重试也过不去）
+        if (res.status === 429 || err.quota_exhausted) {
+          appendLine('assistant', err.error || ('行动失败（HTTP ' + res.status + '）'));
+          return;
+        }
+        showTurnFailed(res.network ? 'network' : 'server', err.error);
         return;
       }
       const result = await pollResult();
-      if (!result) return;
+      if (!result) return;      // pollResult 里已经给出失败弹窗
       await handleResult(result);
     } catch (err) {
       try { console.error('[action]', err); } catch (e) { /* 忽略 */ }
-      appendLine('assistant', '网络错误，请稍后重试。');
+      showTurnFailed('network');
     } finally {
       setBusy(false);
       // 发送后不自动重新聚焦：输入框回到外框之下（玩家点一下即可继续输入）
@@ -547,26 +641,62 @@
         const progress = progressRes.data.progress;
         if (progress.status === 'running') S.progress = progress;
       }
+      updateWaitPlaceholder(started);
       const res = await api('/action/result');
       if (res.status === 202) continue;
       if (!res.ok) {
         if (res.network) continue;    // 瞬时网络抖动：继续轮询
+        showTurnFailed('server', payloadOf(res).error || '服务端没有给出结果。');
         return null;
       }
       if (isPlainObject(res.data) && Object.keys(res.data).length) return res.data;
       return null;
     }
-    appendLine('assistant', '等待超时，请稍后重试。');
+    showTurnFailed('timeout');
     return null;
+  }
+
+  // ── 获得提示：对比本回合前后的线索 / 持有物 ──────────────────
+  function stringList(value) {
+    return Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item) : [];
+  }
+  function cluesOf(gameState) {
+    return stringList(gameState && gameState.world_state && gameState.world_state.clues_found);
+  }
+  function inventoryOf(gameState) {
+    return stringList(gameState && gameState.player && gameState.player.inventory);
+  }
+
+  // 本回合新增的线索 / 物品（Horror.snapshot 不含这两项 → 用 sendAction 里记的 prev*）
+  function acquiredList(data, before) {
+    const gs = isPlainObject(data.game_state) ? data.game_state : {};
+    const prevClues = before && Array.isArray(before.clues) ? before.clues : (S.prevClues || []);
+    const prevInventory = before && Array.isArray(before.inventory) ? before.inventory : (S.prevInventory || []);
+    const catalog = isPlainObject(gs.catalog) ? gs.catalog : {};
+    const summaryOf = (name) => (isPlainObject(catalog[name]) && typeof catalog[name].summary === 'string')
+      ? catalog[name].summary : '';
+    const pages = window.__PAGES__;
+    const list = [];
+    cluesOf(gs).filter((name) => prevClues.indexOf(name) < 0).forEach((name) => {
+      list.push({ kind: 'clue', name, summary: summaryOf(name), icon: 'assets/pages/profile/icons/icon_tab_clue.png' });
+    });
+    inventoryOf(gs).filter((name) => prevInventory.indexOf(name) < 0).forEach((name) => {
+      list.push({
+        kind: 'item', name, summary: summaryOf(name),
+        icon: pages && typeof pages.itemIconUrl === 'function' ? pages.itemIconUrl(name) : ''
+      });
+    });
+    return list;
   }
 
   // 照引擎前端 handleActionSuccessResponse 的同款逻辑落地结果
   async function handleResult(data) {
     if (!isPlainObject(data)) return;
     if (data.error) {
-      appendLine('assistant', '处理出错: ' + String(data.error));
+      showTurnFailed('server', String(data.error));
     } else {
       const before = S.before;
+      const speed = S.fastStream ? 0.2 : 1;   // 熟地快速档：≈6ms/字，标点与换行同样缩短
       // 先让玩家自己掷骰（骰点早已定好，这里只是展示），再放出叙述
       if (window.Dice && Array.isArray(data.dice_rolls) && data.dice_rolls.length) {
         try { await window.Dice.show(data.dice_rolls); } catch (e) { /* 展示失败不挡叙述 */ }
@@ -581,15 +711,21 @@
       const effects = Array.isArray(data.theatrical_effects) ? data.theatrical_effects : [];
       // 叙述逐字流出；打到红字时 await glitchBeat，糊脸/乱码播完才继续后续文字
       if (narrative !== undefined && narrative !== null && narrative !== '') {
-        await streamLine('assistant', String(narrative), { effects });
+        await streamLine('assistant', String(narrative), { effects, speed });
       }
       // 叙述播完，再按顺序播 effects（段落同样流式，幽灵打字在最后）
       let effectsDone = Promise.resolve();
       if (window.Horror) {
         effectsDone = window.Horror.playEffects(effects, (text, kind) =>
-          streamLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text, { effects }));
+          streamLine(kind === 'system-echo' ? 'system-echo' : 'assistant', text, { effects, speed }));
       }
       await effectsDone;
+
+      // 叙述与 effects 播完，再弹「获得线索 / 物品」暗幕（有新增才弹）
+      const acquired = acquiredList(data, before);
+      if (acquired.length && window.Acquire && typeof window.Acquire.show === 'function') {
+        try { await window.Acquire.show(acquired); } catch (err) { /* 展示失败不挡后续 */ }
+      }
 
       if (isPlainObject(data.map_data)) {
         S.mapData = data.map_data;

@@ -10,8 +10,8 @@
     "ai_layers/rhythm_ai.py": "ffffe8283dd077629d941cb2f0cd930cda586bd4ec278c52d90a21aef0a01b90",
     "ai_layers/rule_ai.py": "7226b896a669dba6e2dbbc4a1b95ee3730d3af22b296b378ce02f15d3223fad6",
     "ai_layers/story_ai.py": "9ec1b62ed3d0709037291d397892067df259f2d8ed3fe15848dd9da2c17c0fe7",
-    "ai_layers/unified_ai.py": "0b539a74d926bb13ac0666291f722651359ec5522d8f78d9c7cbd5d65b71a0e5",
-    "ai_layers/unified_apply.py": "a5ee0048fa21cac01634aa31a9763b04f67292bd89fe7534c80b02e66aaf9ab5",
+    "ai_layers/unified_ai.py": "71ec6ba12944fdc0433de2ddc88ce7b58d45b907a8c3dc9e613b11a029d11700",
+    "ai_layers/unified_apply.py": "39ecd088c663ee5212f60407f1115fee6e112cc5201943706e319c3ccea7824d",
     "ai_layers/usage_metrics.py": "991f90e7d71018fd0ace555b6993343059598a367e2b5f303860f594b61ff8c7",
     "game_state/__init__.py": "71190a66b20f4ab84b600e0a6769c73fb65ba8d9fa757f41f4a05cc374a483be",
     "game_state/builtin/CATALOG.md": "377c1cda9ffe264e06c0ae02c8995b965adbac360185eb2021081dcdc18e4767",
@@ -33,12 +33,12 @@
     "game_state/save_store.py": "b0a17e427c9dbc8858e341358427ef8c87990a3ffaea649a4ebcc8b91c0a823a",
     "game_state/session_manager.py": "b77487b17e8af2bdb406563fca95d750d115221b179d87ec6da24bac41e91100",
     "game_state/texts.py": "43f37c230d3eba75592d48d88399358d0b97715baa26905be7662b0318fcc087",
-    "main.py": "3a6183915bc82b1a71f6aa15aae25f0f4f774307503cde05befb4cdbb1b8f9c1",
+    "main.py": "b8b6cae9d0bafff816b6d6536a6de5a62ce20abd7ebee6e812bae8dfce245275",
     "tools/check_engine.py": "d8e37614c02b83802f330c731b81562e255949e16deb5f9e4c1d00a1ea3b324c",
     "tools/smoke/harness.py": "5f3920ccf2e2f8e7fbec6bb0d3e02acffab8ff92253727e5e95e25ae1b0a523e",
     "tools/smoke/run_smoke.py": "300bfff20372e03c2053ae84422830850a01add98a9538cd1e46284977921ee6",
     "tools/validate_modules.py": "040945ac23c3d41b99fd8324a38ef704b08866d432248195c15fcee98ddba88b",
-    "webui/server.py": "fbc86efaa1d0ca6402437eff54ffef97bbbd8890e81b685e4bcc3a48fcc3b64c"
+    "webui/server.py": "ecfc52dde3d0b5ee3c3db4e21fd1ed3461e2ea43ec201bc1c40f88b42a05d74f"
   },
   "extensions": {
     "extensions/README.md": "9722764d23b24ce6c98d739668b214437151bd985954d840ec20941207ec5ffe",

@@ -61,6 +61,11 @@
   const PROFILE_PANEL_TEXT_COLOR = '#D8BE94'; // 暗色底框上的暖羊皮纸米黄
   const PROFILE_RIBBON_TEXT_COLOR = '#231912';
   const DIALOG_TITLE_FONT = 58;              // TODO(定稿)：通用弹窗标题字号
+  // 2026-11-28：主页「开源」钮跳 GitHub 仓库；个人信息页姓名行右侧留羽毛笔
+  const GITHUB_URL = 'https://github.com/TheEyeoftheUniverse/The_Call_of_AI';
+  const PROFILE_NAME_ROW_WIDTH = 33.5;       // 姓名行宽度 %（左端同 spec，右端 83.8%，给 20 字姓名留位）
+  const PROFILE_SUMMARY_COLOR = 'rgba(200, 176, 136, 0.78)'; // 线索概要：暗底上的灰米黄，比线索名轻
+  const NAME_EDIT_FIELD_MAX = { personal_description: 400, default: 40 }; // 与后端 sanitize 上限一致
   // =========================================================================
 
   const PACKS = {
@@ -403,7 +408,16 @@
       const group = make('div', 'pv-group');
       homeView.append(group);
       const btn = canvasButton(group, item.frame, { pack: 'homepage', label: item.label, zIndex: 1 });
-      layer(group, 'homepage', item.icon.asset, item.icon, { zIndex: 2 });
+      if (item.id === 'review') {
+        // 开源钮：GitHub Octocat 标记。SVG 走 CSS mask，颜色/尺寸/位置与相邻墨色图标一致
+        const mark = make('div', 'pv-layer pv-github-mark');
+        box(mark, item.icon);
+        mark.style.zIndex = item.icon.zIndex;
+        mark.setAttribute('aria-hidden', 'true');
+        group.append(mark);
+      } else {
+        layer(group, 'homepage', item.icon.asset, item.icon, { zIndex: 2 });
+      }
       text(group, item.labelSlot, {
         fontSizePx: HOME_FONT.menu, color: HOME_COLOR.menu, canvasWidth, zIndex: 3
       });
@@ -418,6 +432,7 @@
   }
 
   function onMenuButton(item) {
+    if (item.id === 'review') { window.open(GITHUB_URL, '_blank', 'noopener'); return; }
     if (item.id === 'settings') { openSettings(); return; }
     if (item.id === 'credits') {
       // TODO(定稿)：制作人员名单 + 开源许可 / AI 使用披露
@@ -733,6 +748,7 @@
       title: config.title,
       paragraphs: config.paragraphs,
       actions: config.actions,
+      bodyBox: config.bodyBox,
       onClose: () => {
         if (activeDialog && activeDialog.node === frame.node) activeDialog = null;
         if (typeof config.onClose === 'function') config.onClose();
@@ -1246,6 +1262,141 @@
     if (profileSlots.modalTitle) profileSlots.modalTitle.textContent = '个人信息';
   }
 
+  // -------------------------------------------------------------------------
+  // 姓名 / 背景编辑(2026-11-28)
+  // 预游戏(角色卡预览)只改本地卡;游戏中 POST /character-card/update,
+  // 用返回的 game_state 直接刷新个人信息页,并同步本地 tcoai-card。
+  // -------------------------------------------------------------------------
+  function profileEditSource() {
+    if (cardPreview) return { name: cardPreview.name || '', background: cardPreview.background || {} };
+    const gs = (profileState && profileState.game_state) || {};
+    // 服务端 /character-card/update 只更新 character_card（player 是开局快照）；
+    // 编辑弹窗回显以 character_card 为准，缺失时回落到 player。
+    const card = gs.character_card;
+    const src = (card && typeof card === 'object') ? card : (gs.player || {});
+    return { name: src.name || '', background: src.background || {} };
+  }
+
+  // 编辑表单要放 7 个字段:自定义正文区(比通用弹窗的正文条更高),仍在弹窗底框内
+  const PROFILE_EDIT_BODY_BOX = { leftPct: 19.4, topPct: 37.4, widthPct: 61.2, heightPct: 32 };
+
+  function openProfileEdit() {
+    const src = profileEditSource();
+    const fields = {};
+    const frame = openDialog({
+      title: '编辑姓名与背景',
+      paragraphs: [],
+      className: 'pv-profile-edit',
+      bodyBox: PROFILE_EDIT_BODY_BOX,
+      // 保存 / 取消用弹窗自带的底部按钮，始终可见，不用滚到表单底部
+      actions: [
+        { label: '保存', onSelect: () => submitProfileEdit(fields, src) },
+        { label: '取消' }
+      ]
+    });
+    const body = frame.querySelector('.pv-dialog-body');
+    if (!body) return;
+    body.classList.add('pv-edit-body');
+    body.replaceChildren();
+
+    const addField = (key, label, value, max, multiline) => {
+      const wrap = make('label', 'pv-edit-field' + (multiline ? ' pv-edit-field--area' : ''));
+      const caption = make('span', 'pv-edit-label');
+      caption.textContent = label;
+      const input = make(multiline ? 'textarea' : 'input', multiline ? 'pv-edit-area' : 'pv-edit-input');
+      if (!multiline) input.type = 'text';
+      input.name = key;
+      input.maxLength = max;
+      input.value = value || '';
+      if (multiline) input.rows = 2;
+      wrap.append(caption, input);
+      body.append(wrap);
+      fields[key] = input;
+    };
+
+    addField('name', '姓名', src.name, 20, false);
+    BG_LABELS.forEach(([key, label]) => addField(
+      key, label, src.background[key],
+      NAME_EDIT_FIELD_MAX[key] || NAME_EDIT_FIELD_MAX.default,
+      key === 'personal_description'
+    ));
+
+    const note = make('p', 'pv-edit-note');
+    note.textContent = '背景会告诉主持人,它会在合适的时候用进故事里。';
+    body.append(note);
+
+    // 通用弹窗会按内容收字号:这里是表单,重设基础字号并允许滚动(滚动条已全局隐藏)
+    requestAnimationFrame(() => { body.style.fontSize = ''; fields.name.focus(); });
+  }
+
+  function submitProfileEdit(fields, src) {
+    // 弹窗按钮点下即关窗：姓名留空时沿用原名，不丢其余修改
+    const name = String(fields.name.value || '').trim() || String(src.name || '');
+    const background = {};
+    BG_LABELS.forEach(([key]) => { background[key] = String(fields[key].value || '').trim(); });
+
+    if (cardPreview) {   // 开局前:只改本地卡并重绘预览
+      cardPreview.name = name;
+      cardPreview.background = Object.assign({}, cardPreview.background, background);
+      saveCard(cardPreview);
+      profileState = cardToState(cardPreview);
+      closeDialog();
+      renderProfileHeader();
+      renderProfileContent();
+      return;
+    }
+
+    api('/character-card/update', { method: 'POST', body: { name: name, background: background } })
+      .then((res) => {
+        if (!(res.ok && res.data && res.data.ok)) {
+          const payload = res.data && typeof res.data === 'object' ? res.data : {};
+          openDialog({ title: '保存失败', paragraphs: [String(payload.error || ('保存失败(HTTP ' + res.status + ')'))] });
+          return;
+        }
+        // 用服务端返回的最新 game_state 刷新个人信息页(不再多打一次 /state)
+        profileState = Object.assign({}, profileState || {}, { game_started: true, game_state: res.data.game_state });
+        const local = storedCard();   // 同步本地卡:下次从主页进角色卡也是新名字
+        if (local) {
+          local.name = name;
+          local.background = Object.assign({}, local.background, background);
+          saveCard(local);
+        }
+        closeDialog();
+        renderProfileHeader();
+        renderProfileContent();
+      });
+  }
+
+  // 线索一句话概要:game_state.catalog[名字].summary(后端按模组生成);没有就留空
+  function clueSummaryOf(name) {
+    const catalog = profileState && profileState.game_state && profileState.game_state.catalog;
+    const entry = catalog && catalog[name];
+    const value = entry && entry.summary;
+    return value ? String(value) : '';
+  }
+
+  // 线索行单行排版:线索名在左、一句话概要在右(概要缺失则只留名字)。
+  // 名字与概要都在自身宽度内单行省略,整体不换行、不越出 textArea。
+  function clueRowText(parent, spec, name, summary, fontSizePx, canvasWidth) {
+    const node = make('div', 'pv-text pv-clue-row' + (summary ? ' has-summary' : ''));
+    box(node, spec);
+    node.style.zIndex = 4;
+    node.style.fontSize = cqw(fontSizePx, canvasWidth);
+    node.style.justifyContent = 'flex-start';
+    node.style.color = PROFILE_PANEL_TEXT_COLOR;
+    const nameEl = make('span', 'pv-clue-row-name');
+    nameEl.textContent = name;
+    node.append(nameEl);
+    if (summary) {
+      const sumEl = make('span', 'pv-clue-row-summary');
+      sumEl.textContent = summary;
+      sumEl.style.color = PROFILE_SUMMARY_COLOR;
+      node.append(sumEl);
+    }
+    parent.append(node);
+    return node;
+  }
+
   // ---- COC7 角色卡经典信息（只用于展示；检定数值以服务端为准） ----
   const ATTR_ORDER = [['STR', '力量'], ['CON', '体质'], ['SIZ', '体型'], ['DEX', '敏捷'],
     ['APP', '外貌'], ['INT', '智力'], ['POW', '意志'], ['EDU', '教育']];
@@ -1598,6 +1749,7 @@
     }
 
     for (const item of header.elements) {
+      if (item.id === 'profile_quill') continue;   // 羽毛笔改挂到姓名行(姓名右侧),见下
       if (item.id === 'close_btn_bg') {
         const btn = canvasButton(profileView, item, {
           pack: 'profile', label: '关闭个人信息', zIndex: item.zIndex, className: 'pv-shadow'
@@ -1618,6 +1770,7 @@
     const headerHost = make('div', 'pv-group');
     profileView.append(headerHost);
     for (const id of Object.keys(header.textSlots)) {
+      if (id === 'characterName') continue;   // 姓名单独组装(右侧带编辑羽毛笔),见下
       const slot = header.textSlots[id];
       // 真实姓名/职业常比 spec 占位长（「陈旧」两字）：这些槽适当加宽防截断
       const widen = { characterName: 18, jobValueText: 16, factionValueText: 16, statusValueText: 20 };
@@ -1635,6 +1788,33 @@
     // tab 文字也收进容器：#view-profile 下不残留任何直接 .pv-text 子级，
     // wiring.renderProfile 按 index 覆写 profileSlot() 找不到目标 → 全部 no-op，
     // profile 文本一律由本文件管理（真实数据），杜绝错位覆写。
+    // 姓名行(2026-11-28):姓名文本 + 右侧编辑羽毛笔,整行可点开编辑弹窗。
+    // 框左端同 spec,右端放宽到 PROFILE_NAME_ROW_WIDTH;flex 让羽毛笔紧贴姓名右侧,
+    // 姓名过长时 flex 先收窄、fitText 再缩字号 —— 不裁字、不压到笔上。
+    const nameSlot = header.textSlots.characterName;
+    const nameRow = make('button', 'pv-btn pv-name-row');
+    nameRow.type = 'button';
+    nameRow.setAttribute('aria-label', '编辑姓名与背景');
+    box(nameRow, Object.assign({}, nameSlot, { widthPct: PROFILE_NAME_ROW_WIDTH }));
+    nameRow.style.zIndex = 5;
+    const nameText = make('span', 'pv-text pv-name-text');
+    nameText.style.fontSize = cqw(PROFILE_HEADER_FONT.characterName, canvasWidth);
+    nameText.style.color = PROFILE_HEADER_COLOR;
+    nameText.textContent = nameSlot.defaultText;
+    nameRow.append(nameText);
+    profileSlots.characterName = nameText;
+    const quillSlot = header.elements.find((item) => item.id === 'profile_quill');
+    if (quillSlot) {
+      const quillUrl = assetUrl('profile', quillSlot.asset);
+      const quill = make('span', 'pv-layer pv-quill-edit');
+      quill.style.backgroundImage = 'url("' + quillUrl + '")';
+      quill.dataset.asset = quillUrl;
+      quill.setAttribute('aria-hidden', 'true');
+      nameRow.append(quill);
+    }
+    nameRow.addEventListener('click', openProfileEdit);
+    headerHost.append(nameRow);
+
     const tabHost = make('div', 'pv-group');
     profileView.append(tabHost);
     // 底图上五张页签纸片的实测上下沿（%，从 user_base_yellow.webp 量出）。spec 的框按等距排，
@@ -1732,14 +1912,20 @@
       setSlot('factionValueText', '调查者');
       setSlot('statusValueText', deriveProfileStatus(player));
     }
-    const bio = player.background && player.background.personal_description;
-    setSlot('introBio', bio);
+    // 简介与编辑弹窗同源:游戏中服务端只改 character_card(player 是开局快照),
+    // 若读 player.background,编辑保存后的新简介不会在头部出现。
+    setSlot('introBio', profileEditSource().background.personal_description);
     const portrait = profileView.querySelector('.pv-portrait');
     if (portrait) {
       const card = cardPreview || {};
       portrait.style.backgroundImage = 'url("' + avatarUrl(card.profession || player.profession, card.sex || player.sex) + '")';
     }
-    requestAnimationFrame(() => Object.keys(profileSlots).forEach((id) => fitText(profileSlots[id], id === 'introBio' ? 0.75 : 0.6)));
+    requestAnimationFrame(() => Object.keys(profileSlots).forEach((id) => {
+      // 姓名槽最长 20 字:允许缩得更小,保证不裁字;简介固定两行截断(见 CSS),
+      // 字号保持 spec 值不缩,避免长背景被压成小字。
+      const minScale = id === 'characterName' ? 0.34 : id === 'introBio' ? 1 : 0.6;
+      fitText(profileSlots[id], minScale);
+    }));
   }
 
   // 状态行：hp/san 比例 → 正常/受伤/重伤/倒下/失常（与旧前端口径一致）
@@ -1794,9 +1980,20 @@
     const lines = largeTabLines(activeTab);
     const withIcons = (activeTab === 'skills' || activeTab === 'inventory') && lines.length && !/^（/.test(lines[0]);
     if (withIcons) inner.classList.add('pv-icon-list');
+    // 线索大面板:每行左侧线索名、右侧一句话概要(概要取 game_state.catalog;没有就只留名字)
+    const clueLines = activeTab === 'clues' && !cardPreview;
     for (const line of lines.length ? lines : [PROFILE_LARGE_PLACEHOLDER]) {
       const p = make('p');
-      if (withIcons) {
+      const summary = clueLines ? clueSummaryOf(line) : '';
+      if (summary) {
+        p.classList.add('pv-clue-line');
+        const nameEl = make('span', 'pv-clue-line-name');
+        nameEl.textContent = line;
+        const sumEl = make('span', 'pv-clue-line-summary');
+        sumEl.textContent = summary;
+        sumEl.style.color = PROFILE_SUMMARY_COLOR;
+        p.append(nameEl, sumEl);
+      } else if (withIcons) {
         const name = activeTab === 'skills' ? line.replace(/\s+\d+$/, '') : line;
         const img = make('img', 'pv-list-icon');
         img.src = activeTab === 'skills' ? skillIconUrl(name) : itemIconUrl(name);
@@ -2009,10 +2206,10 @@
         if (!clueText) continue;   // 线索不足三条：多出的行留空，不放占位
         layer(profileDynamic, 'profile', row.bulletIcon.asset, row.bulletIcon, { zIndex: row.bulletIcon.zIndex })
           .setAttribute('aria-hidden', 'true');
-        text(profileDynamic, row.textArea, {
-          fontSizePx: 24, color: PROFILE_PANEL_TEXT_COLOR, canvasWidth, zIndex: 4,
-          value: clueText
-        });
+        // 线索名在左、一句话概要在右(概要缺失则只显示线索名);整行单行省略
+        const area = row.textArea;
+        const summary = clueSummaryOf(clueText);
+        clueRowText(profileDynamic, area, clueText, summary, 24, canvasWidth);
       }
     }
   }
@@ -2237,7 +2434,8 @@
   // 供联调/自检复用（不参与渲染逻辑）
   window.__PAGES__ = {
     setView, openSettings, closeSettings, openDialog, closeDialog, settingsState,
-    refreshSaveState, openCharacterCard, refreshProfileState, buildOAuthRow, ensureCard
+    refreshSaveState, openCharacterCard, refreshProfileState, buildOAuthRow, ensureCard, itemIconUrl,
+    openProfileEdit
   };
   // 供结局弹窗等外部入口直接打开「自定义模型接口」设置（追加任务 A）
   window.tcoaiOpenCustomApi = () => { openSettings(); openSettingsPage('custom-api'); };

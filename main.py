@@ -20,6 +20,7 @@ from .ai_layers.unified_ai import UnifiedAI
 from .ai_layers.unified_apply import (
     resolve_unified_dice,
     validate_and_build_changes,
+    enforce_acquisitions,
     extract_memory_delta,
     extract_companion_commands,
     validate_rule_proposals,
@@ -30,9 +31,13 @@ from .webui.server import create_trpg_app, start_webui_server
 import json
 import asyncio
 import copy
+import os
 import time
 
 logger = logging.getLogger("the_call_of_ai")
+
+# 一层模式单次模型调用超时（秒）：超时按失败处理，进入整轮重试
+TURN_TIMEOUT = float(os.environ.get("TCOAI_TURN_TIMEOUT") or 100)
 
 
 class TheCallOfAIPlugin:
@@ -723,17 +728,23 @@ class TheCallOfAIPlugin:
                 unified_error = ""
                 for _attempt in (1, 2):
                     try:
-                        result = await self.unified_ai.process_turn(
-                            player_input,
-                            state,
-                            module_data,
-                            history,
-                            program_prepass,
-                            custom_api=custom_api,
+                        result = await asyncio.wait_for(
+                            self.unified_ai.process_turn(
+                                player_input,
+                                state,
+                                module_data,
+                                history,
+                                program_prepass,
+                                custom_api=custom_api,
+                            ),
+                            timeout=TURN_TIMEOUT,
                         )
                     except Exception as exc:
                         logger.error(f"[The Call of AI] 统一AI调用失败（第 {_attempt} 次）: {exc}")
-                        unified_error = str(exc) or type(exc).__name__
+                        if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+                            unified_error = "模型响应超时"
+                        else:
+                            unified_error = str(exc) or type(exc).__name__
                         result = {"ok": False, "judgment": {}, "final_text": "", "review": {"error": str(exc)}}
                     else:
                         if not isinstance(result, dict):
@@ -761,9 +772,11 @@ class TheCallOfAIPlugin:
                         logger.warning(f"[The Call of AI] 统一AI处理失败，整轮重试一次: {unified_error}")
                         self._start_progress_step(session_id, "story", "统一AI 重试中")
                         continue
-                    raise RuntimeError(
-                        f"统一AI处理失败：{unified_error or '未产出可用的判定与正文'}，请使用重试按钮。"
-                    )
+                    if unified_error == "模型响应超时":
+                        raise RuntimeError("模型响应超时，这一轮没有生效，请重试。")
+                    # 内部原因只进日志（可能含接口地址等细节），给玩家的文案固定
+                    logger.error(f"[The Call of AI] 统一AI两次均失败: {unified_error}")
+                    raise RuntimeError("模型这一轮没有给出可用的结果，这一轮没有生效，请重试。")
                 try:
                     _metric = (
                         self.unified_ai.pop_call_metric(unified_trace_id)
@@ -785,6 +798,8 @@ class TheCallOfAIPlugin:
                         hard_changes = {}
                 final_text = result.get("final_text") or ""
                 logger.info(f"[The Call of AI] 一层模式结果: ok={result.get('ok')} dropped={_dropped}")
+                # 本轮行动发生在移动之前的地点：线索/物品获取校验按这个地点
+                action_location = str(state.get("current_location") or "")
                 # 文字移动：正文只写到动身，程序执行移动并接上模组的到达文本（同一次调用，不重跑模型）
                 _judgment = result.get("judgment") if isinstance(result.get("judgment"), dict) else {}
                 _norm = _judgment.get("normalized_action") if isinstance(_judgment.get("normalized_action"), dict) else {}
@@ -834,6 +849,12 @@ class TheCallOfAIPlugin:
                 rule_result = dict(dice_outcome.get("rule_result") or {})
                 if move_check_result:
                     rule_result["movement_check"] = move_check_result
+                # 程序强制校验：线索 / 物品增减 / 标记只认模组数据与本轮裁定（地点用移动前的行动地点）
+                _acq_dropped = enforce_acquisitions(
+                    hard_changes, state_snapshot, module_data, rule_result, action_location,
+                )
+                if _acq_dropped:
+                    logger.info("[The Call of AI] 一层模式拦截: %s", _acq_dropped)
                 sancheck_result = dice_outcome.get("sancheck_result")
                 # SAN 只按模组声明的 SAN 检定与骰点扣减；模型自报的 san_delta 不采信，HP 变化收紧到 ±3
                 hard_changes.pop("san_delta", None)
@@ -855,11 +876,16 @@ class TheCallOfAIPlugin:
                 )
                 hard_changes = self._merge_world_changes(hard_changes, pursuit_activation)
                 rhythm_result = {}
-                merged_narrative_result = {"narrative": final_text, "summary": (final_text or "")[:120]}
+                merged_narrative_result = {
+                    "narrative": final_text,
+                    "summary": (str(judgment.get("turn_summary") or "").strip() or final_text or "")[:60],
+                }
 
                 # 收尾接线 #4：对话记忆抽取（清单 #27）→ 填 rhythm_result["npc_memory_updates"]，
                 # 之后走的仍是三层路径同一个 _apply_memory_updates 入口
                 memory_delta = extract_memory_delta(judgment) if judgment else {}
+                # 已确立事实不归 NPC 记忆：先取出，之后单独落 world_state.established_facts
+                world_facts = [x for x in (memory_delta.pop("world_facts", None) or []) if str(x).strip()]
                 cache["unified_memory_delta"] = memory_delta
                 memory_npc = ""
                 _direction = judgment.get("direction")
@@ -1000,6 +1026,29 @@ class TheCallOfAIPlugin:
                         rhythm_result["world_changes"], runtime_changes
                     )
                 state = self.session_manager.get_session(session_id)
+                # 已确立事实：对会话最新 state 写入，去重、仅留最近 40 条
+                if world_facts and isinstance(state, dict):
+                    _facts = state.setdefault("world_state", {}).setdefault("established_facts", [])
+                    for _fact in world_facts:
+                        _fact = str(_fact)[:40]
+                        if _fact and _fact not in _facts:
+                            _facts.append(_fact)
+                    if len(_facts) > 40:
+                        del _facts[: len(_facts) - 40]
+                # NPC 记忆限长：四类列表只留最后 15 项，player_facts 只留最后 15 个键
+                for _runtime in ((state.get("world_state") or {}).get("npcs") or {}).values():
+                    if not isinstance(_runtime, dict):
+                        continue
+                    _memory = _runtime.get("memory")
+                    if not isinstance(_memory, dict):
+                        continue
+                    for _list_key in ("topics_discussed", "answered_questions", "promises", "known_clues"):
+                        _items = _memory.get(_list_key)
+                        if isinstance(_items, list) and len(_items) > 15:
+                            _memory[_list_key] = _items[-15:]
+                    _player_facts = _memory.get("player_facts")
+                    if isinstance(_player_facts, dict) and len(_player_facts) > 15:
+                        _memory["player_facts"] = dict(list(_player_facts.items())[-15:])
                 self._refresh_rhythm_runtime_context(
                     session_id,
                     rhythm_result,

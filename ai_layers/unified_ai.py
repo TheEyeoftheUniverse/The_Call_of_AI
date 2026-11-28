@@ -4,7 +4,8 @@
   第一段 ```json 判定块``` —— 清单 B 段（第 4–14 项）+ 第 27 项记忆增量
       + 可选 rule_proposals（见 one-layer-checklist「AI 新增规则」节）。
   第二段 正文（含 NPC 台词）。
-  第三段 复查块 —— 清单第 22–26 项逐项 pass/fail + 引用原文 + final_text。
+  第三段 复查块 —— 清单第 22–26 项逐项检查，只列不通过项（fails）+ final_text。
+     新格式 {"fails": {条目ID: 问题说明}, "final_text": ""}，不再要求引用原文。
 
 分界原则（主开发者 2026-11-22）：程序只判全引擎通用机制；模组特有语义
 （追逐、跨墙等）归二级，由模型对着模组声明的规则判。判定清单按模组
@@ -29,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from pathlib import Path
 from typing import Any
 
 from ..game_state.character_card import build_identity_block
@@ -43,6 +45,18 @@ from .provider_failover import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _load_style_guide() -> str:
+    """模块加载时读入文风指导（主控维护的独立文件，读不到就降级为空串）。"""
+    try:
+        return Path(__file__).with_name("kp_style_guide.md").read_text(encoding="utf-8").strip()
+    except OSError:
+        logger.warning("[UnifiedAI] kp_style_guide.md not found; style guide disabled")
+        return ""
+
+
+STYLE_GUIDE = _load_style_guide()
 
 # 复查段逐项固定 ID（清单 22–26，外加剧本忠实 / 信息量 / 骰子三项）。
 REVIEW_ITEMS = [
@@ -83,6 +97,7 @@ DEFAULT_SYSTEM_PROMPT = """\
 - 玩家角色不知道的名字不能出现在正文里：NPC 在历史中亲口自我介绍之前，只能用“门后的女声”“那个人”这类玩家能感知的称呼。
 - 第二人称“你”叙述，简体中文，正文不使用 Markdown 标题、列表或加粗。
 - 「调查员身份」里的职业、年代、背景（信念、重要之人、意义非凡之地、宝贵之物、特质、个人描述）用来让叙述贴合这个角色：职业习惯影响他留意什么、怎么做；背景只在与当前情境自然相关时点到一处，不要每轮都提，不要扩写成新设定，也不能据此改变检定结果或剧情事实。
+- 文字风格遵守下面的【文风指导】。
 
 【五、程序记账的边界】
 - 玩家位置、信任值、物品、线索、剧情标记都由程序根据你的判定块记账，正文不能越过判定块。
@@ -109,6 +124,9 @@ class UnifiedAI:
         self.fallback_provider_names = list(fallback_provider_names or [])
         self.engine = engine
         self._call_metrics = {}
+        # 默认值：_load_prompts 会覆盖；先给安全空值，避免未加载时格式分支报错。
+        self._turn_override = ""
+        self._style_guide = STYLE_GUIDE
 
     def pop_call_metric(self, trace_id: str) -> dict:
         """按 RuleAI 的形状交出调用指标（main.py 一层分支会调这个方法）。
@@ -138,52 +156,33 @@ class UnifiedAI:
         return candidates
 
     def _load_prompts(self) -> None:
-        """提示词模板优先取 config 覆盖，其次取 context 内置默认。"""
+        """提示词模板优先取 config 覆盖；没有覆盖就走「静态块 + 动态块」拼法（前缀缓存友好）。"""
         cfg = self.config or {}
         self._system_prompt = str(cfg.get("unified_ai_system_prompt") or DEFAULT_SYSTEM_PROMPT)
-        self._turn_template = str(
-            cfg.get("unified_ai_turn_prompt") or self._default_turn_template()
-        )
+        override = cfg.get("unified_ai_turn_prompt")
+        # 有覆盖 → 按旧方式整段 format；没有覆盖 → 走新的静态/动态两段拼法。
+        self._turn_override = str(override) if override else ""
+        self._style_guide = STYLE_GUIDE
 
     # ------------------------------------------------------------------
-    # 统一提示词模板
+    # 统一提示词模板：静态块（同一局内每轮逐字节相同）+ 动态块（每轮变化）
     # ------------------------------------------------------------------
-    def _default_turn_template(self) -> str:
+    def _static_block_template(self) -> str:
         return """\
-## 本轮玩家输入
-{player_input}
-
 ## 剧本概况
-{module_overview}
-
-## 当前场景（玩家所在）
-{scene_context}
-
-## 人物
-{npc_context}
-
-## 威胁实体（按模组规则行动，不许瞬移、不许无故出现）
-{threat_context}
-
-## 玩家角色
-{player_context}
-
-## 本轮骰子（程序已掷，只能用这些数）
-{dice_context}
-
-## 程序预检（一级，已定，不可改）
-{program_prepass}
+{module_overview_static}
 
 ## 主持人专用（绝不直接告诉玩家，只能通过场景与人物自然透露）
 {gm_secrets}
 
-## 剧情历史
-{history_context}
+## 威胁实体的模组规则（按规则行动，不许瞬移、不许无故出现）
+{threat_rules}
 
 ## 输出格式（必须严格三段，顺序不可乱）
 
 ### 第一段：判定块（```json 围栏，合法 JSON）
 - input_type: "dialogue" | "action" | "move"（见下方 move 说明）
+- turn_summary: 字符串，≤40 字，客观记下本轮发生的事（玩家做了什么、得到/失去什么、谁说了什么关键的话），不写氛围、不写感受。例："玩家在书房用图书馆检定读懂了笔记，得知绳子要割断、地毯要烧毁"
 - normalized_action: {{"verb": ..., "target": ..., "location": ...}}，location 必须在 {location_whitelist} 内；玩家对物品执行模组 interactions 里声明的动作时，verb 必须写该动作键（如 "destroy"），target 写物品原名
 - check: {{"required": bool, "skill": 技能名, "difficulty": "regular"|"hard"|"extreme"|"none", "outcome": "success"|"failure"|"none", "reason": ...}}；outcome 必须按「本轮骰子」算出，正文必须服从 outcome
 - sancheck_source: 若本轮玩家确实直面了「本轮骰子」里列出的某个 SAN 检定来源，填该来源名；否则 null
@@ -199,17 +198,49 @@ class UnifiedAI:
 - threat_entity_judgment: {{"entity_id": ..., "active": bool, "advance": ..., "presentation": ..., "condition_ref": ...}}；无威胁相关时为 null
 - cross_wall_judgment: {{"wall_pair": ..., "heard": ..., "passive_learned": ...}}；不涉及隔墙时为 null
 - ending_dimensions: 仅相关轮置位的布尔维度；否则 {{}}
-- memory_delta: {{"player_facts": {{}}, "topics_discussed": [...], "answered_questions": [...], "promises": [...]}}，只写本轮新增
+- memory_delta: {{"player_facts": {{}}, "topics_discussed": [...], "answered_questions": [...], "promises": [...], "world_facts": [...]}}，只写本轮新增；world_facts 只记本轮改变了世界或人物关系、以后可能被再次提到的事实（物品被破坏或移动、门被打开或堵上、对谁说过什么、答应过什么），≤2 条、每条 ≤25 字（如"主卧的镜子已被玩家打碎""玩家告诉艾米莉自己叫林默"）；单纯的观察、搜索没有结果、检定失败都不记，大多数回合应为 []
 - rule_proposals: 一般为 []
 
 ### 第二段：正文
 服从第一段判定与主持守则，直接写给玩家看的叙述（含 NPC 台词）。
 
 ### 第三段：复查块（```json 围栏，合法 JSON）
-逐项给 pass/fail 并引用正文原句：
+逐项检查，只列不通过的条目（对象键就是下面这些条目 ID，全部通过时 fails 为 {{}}）：
 {review_items_block}
-形如 {{"items": {{"fact_consistency": {{"result": "pass", "quote": "…", "note": "…"}}, ...}}, "final_text": ""}}。
-全部 pass 时 final_text 留空字符串；有 fail 时只改问题句，final_text 输出改好的完整正文。
+形如 {{"fails": {{"条目ID": "问题说明"}}, "final_text": ""}}。
+全部通过时 fails 为 {{}}、final_text 为空字符串；有不通过时 final_text 输出改好的完整正文。"""
+
+    def _dynamic_block_template(self) -> str:
+        return """\
+## 当前轮次
+{module_round}
+
+## 当前场景（玩家所在）
+{scene_context}
+
+## 人物
+{npc_context}
+
+## 威胁实体当前位置
+{threat_positions}
+
+## 玩家角色
+{player_context}
+
+## 已确立的事实（不得与之矛盾）
+{established_facts}
+
+## 剧情历史
+{history_context}
+
+## 本轮骰子（程序已掷，只能用这些数）
+{dice_context}
+
+## 程序预检（一级，已定，不可改）
+{program_prepass}
+
+## 本轮玩家输入
+{player_input}
 
 现在输出三段："""
 
@@ -251,6 +282,23 @@ class UnifiedAI:
         if info.get("atmosphere_guide"):
             lines.append(f"氛围档位：{self._compact_json(info['atmosphere_guide'])}")
         return "\n".join(lines)
+
+    def _module_overview_static(self, module_data: dict) -> str:
+        """静态版剧本概况：不含轮数等运行时内容，同一局内逐字节不变。"""
+        info = module_data.get("module_info") or {}
+        lines = [
+            f"《{info.get('name', '')}》：{info.get('description', '')}",
+            f"阶段规划：{info.get('stages', '')}",
+        ]
+        if info.get("atmosphere_guide"):
+            lines.append(f"氛围档位：{self._compact_json(info['atmosphere_guide'])}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _module_round(game_state: dict, module_data: dict) -> str:
+        info = module_data.get("module_info") or {}
+        rounds = int(game_state.get("round_count") or 0)
+        return f"第 {rounds + 1} 轮 / 目标约 {info.get('target_rounds', '?')} 轮。"
 
     def _scene_context(self, game_state: dict, module_data: dict) -> str:
         loc_key = str(game_state.get("current_location") or "")
@@ -341,7 +389,17 @@ class UnifiedAI:
                 report = task.get("report") if isinstance(task, dict) and task.get("actor") == name else None
                 if isinstance(report, dict) and flags.get(report.get("pending_flag")):
                     parts.append(f"她有一份待汇报的调查结果（玩家本轮与她交谈时由她说出，direction.focus_npc 填她）：{report.get('text', '')}")
-            remembered = {k: mem.get(k) for k in ("player_facts", "topics_discussed", "answered_questions", "promises", "known_clues") if mem.get(k)}
+            remembered = {}
+            for key in ("player_facts", "topics_discussed", "answered_questions", "promises", "known_clues"):
+                value = mem.get(key)
+                if not value:
+                    continue
+                if isinstance(value, dict):
+                    remembered[key] = dict(list(value.items())[-12:])
+                elif isinstance(value, list):
+                    remembered[key] = value[-12:]
+                else:
+                    remembered[key] = value
             if remembered:
                 parts.append(f"她已知/已谈过：{self._compact_json(remembered)}")
             if not mem.get("interaction_history") and (npc.get("dialogue") or {}).get("first_appearance"):
@@ -356,6 +414,24 @@ class UnifiedAI:
             rt = runtime_npcs.get(name) or {}
             where = rt.get("location") or entity.get("location")
             lines.append(f"- {name}：当前位于 {where}；模组规则 {self._compact_json(entity)}")
+        return "\n".join(lines) or "无"
+
+    def _threat_rules_static(self, module_data: dict) -> str:
+        """静态版威胁规则：只给模组规则，不含运行时位置。"""
+        lines = []
+        for name, entity in (module_data.get("threat_entities") or {}).items():
+            if isinstance(entity, dict):
+                lines.append(f"- {name}：模组规则 {self._compact_json(entity)}")
+        return "\n".join(lines) or "无"
+
+    def _threat_positions(self, game_state: dict, module_data: dict) -> str:
+        """动态版威胁位置：只列「名字：当前位于 X」。"""
+        runtime_npcs = (game_state.get("world_state") or {}).get("npcs") or {}
+        lines = []
+        for name, entity in (module_data.get("threat_entities") or {}).items():
+            rt = runtime_npcs.get(name) or {}
+            where = rt.get("location") or (entity.get("location") if isinstance(entity, dict) else None)
+            lines.append(f"- {name}：当前位于 {where}")
         return "\n".join(lines) or "无"
 
     def _player_context(self, game_state: dict) -> str:
@@ -422,19 +498,32 @@ class UnifiedAI:
                     lines.append(f"- {ending.get('display_name', eid)}：{self._clip(ending.get('description'), 160)}")
         return "\n".join(lines)
 
+    def _established_facts(self, game_state: dict) -> str:
+        facts = (game_state.get("world_state") or {}).get("established_facts") or []
+        lines = [f"- {str(fact).strip()}" for fact in facts if str(fact).strip()]
+        return "\n".join(lines) or "（暂无）"
+
     def _history_context(self, game_state: dict, history: list) -> str:
+        narrative = game_state.get("narrative_history") or []
+        try:
+            narrative = list(narrative)
+        except TypeError:
+            narrative = []
         older = []
-        for entry in list(game_state.get("narrative_history") or [])[:-6][-15:]:
-            if isinstance(entry, dict) and entry.get("summary"):
-                older.append(f"[第{entry.get('round', '?')}轮] {self._clip(entry.get('player_input'), 40)} → {self._clip(entry.get('summary'), 80)}")
+        # 除最后 4 条（留给最近原文）外，再往前取最近 40 条已有小结。
+        for entry in narrative[:-4][-40:]:
+            if isinstance(entry, dict) and (entry.get("summary") or entry.get("player_input")):
+                older.append(
+                    f"[第{entry.get('round', '?')}轮] 玩家：{self._clip(entry.get('player_input'), 30)} → {self._clip(entry.get('summary'), 60)}"
+                )
         recent = []
-        for msg in list(history)[-12:]:
+        for msg in list(history)[-8:]:
             if not isinstance(msg, dict):
                 continue
             who = "玩家" if msg.get("role") == "user" else "主持人"
             if msg.get("the_call_of_ai_kind") == "opening" and who == "玩家":
                 continue
-            recent.append(f"【{who}】{self._clip(msg.get('content'), 700)}")
+            recent.append(f"【{who}】{self._clip(msg.get('content'), 600)}")
         parts = []
         if older:
             parts.append("更早的回合摘要：\n" + "\n".join(older))
@@ -451,10 +540,15 @@ class UnifiedAI:
         )
         return {
             "module_overview": self._module_overview(game_state, module_data),
+            "module_overview_static": self._module_overview_static(module_data),
+            "module_round": self._module_round(game_state, module_data),
             "scene_context": self._scene_context(game_state, module_data),
             "npc_context": self._npc_context(game_state, module_data),
             "threat_context": self._threat_context(game_state, module_data),
+            "threat_rules": self._threat_rules_static(module_data),
+            "threat_positions": self._threat_positions(game_state, module_data),
             "player_context": self._player_context(game_state),
+            "established_facts": self._established_facts(game_state),
             "dice_context": self._dice_context(game_state, module_data, pre),
             "gm_secrets": self._gm_secrets(game_state, module_data),
             "history_context": self._history_context(game_state, history),
@@ -497,13 +591,41 @@ class UnifiedAI:
             )
         )
 
+    def _build_static_block(self, sections: dict) -> str:
+        return self._static_block_template().format(
+            module_overview_static=sections["module_overview_static"],
+            gm_secrets=sections["gm_secrets"],
+            threat_rules=sections["threat_rules"],
+            location_whitelist=sections["location_whitelist"],
+            effects_vocab=sections["effects_vocab"],
+            dialogue_acts=sections["dialogue_acts"],
+            review_items_block=sections["review_items_block"],
+        )
+
+    def _build_dynamic_block(self, player_input: str, sections: dict, pre: dict) -> str:
+        return self._dynamic_block_template().format(
+            module_round=sections["module_round"],
+            scene_context=sections["scene_context"],
+            npc_context=sections["npc_context"],
+            threat_positions=sections["threat_positions"],
+            player_context=sections["player_context"],
+            established_facts=sections["established_facts"],
+            history_context=sections["history_context"],
+            dice_context=sections["dice_context"],
+            program_prepass=self._render_prepass(pre),
+            player_input=player_input,
+        )
+
     def _build_turn_prompt(self, player_input: str, game_state: dict, module_data: dict, history: list, pre: dict) -> str:
         sections = self._build_context_sections(game_state, module_data, history, pre)
-        return self._turn_template.format(
-            player_input=player_input,
-            program_prepass=self._render_prepass(pre),
-            **sections,
-        )
+        if self._turn_override:
+            # 覆盖模板仍按旧方式整段 format（同样的键）。
+            return self._turn_override.format(
+                player_input=player_input,
+                program_prepass=self._render_prepass(pre),
+                **sections,
+            )
+        return self._build_static_block(sections) + "\n\n" + self._build_dynamic_block(player_input, sections, pre)
 
     # ------------------------------------------------------------------
     # 三段解析（剥 think、剥围栏、抽 ```json 块）
@@ -591,10 +713,12 @@ class UnifiedAI:
             if not candidates:
                 raise RuntimeError("统一AI调用失败：未找到可用 LLM provider，请使用重试按钮。")
         # provider_failover.text_chat_with_fallback 只有单一 prompt 通道（无 system_prompt 参数），
-        # 照 RuleAI 的做法把系统提示与任务提示合并进 prompt，系统提示在前、空行分隔。
+        # 这里按「系统提示 → 文风指导 → 静态块 → 动态块」顺序合并进一条 prompt，
+        # 让同一局内的静态前缀逐字节一致，命中服务端前缀缓存。
         system_prompt = str(getattr(self, "_system_prompt", "") or "").strip()
+        style_guide = str(getattr(self, "_style_guide", "") or "").strip()
         task_prompt = str(prompt or "").strip()
-        merged_prompt = f"{system_prompt}\n\n{task_prompt}" if system_prompt else task_prompt
+        merged_prompt = "\n\n".join(part for part in (system_prompt, style_guide, task_prompt) if part)
         trace_label = "UnifiedAI.process_turn"
         try:
             outcome = await text_chat_with_fallback(
@@ -625,9 +749,23 @@ class UnifiedAI:
             raise
 
     def _normalize_review(self, obj: dict, body_text: str) -> dict:
+        """把复查块归一成 {条目ID: {result, quote, note}}。
+
+        新格式 {"fails": {"条目ID": "问题说明"}} 只列不通过项：命中 → fail，其余 → pass。
+        旧格式 {"items": {...}} 仍兼容，按 result 字段逐项解析。
+        """
+        fails = obj.get("fails")
+        if isinstance(fails, dict):
+            review: dict = {}
+            for key, _desc in REVIEW_ITEMS:
+                if key in fails:
+                    review[key] = {"result": "fail", "quote": "", "note": str(fails.get(key) or "")}
+                else:
+                    review[key] = {"result": "pass", "quote": "", "note": ""}
+            return review
         items = obj.get("items")
         items = items if isinstance(items, dict) else {}
-        review: dict = {}
+        review = {}
         for key, _desc in REVIEW_ITEMS:
             entry = items.get(key)
             entry = entry if isinstance(entry, dict) else {}

@@ -615,7 +615,10 @@
 .pv-portrait { background-size: cover; background-position: center 30%; filter: sepia(.2); }
 /* 头部文字：垂直居中、不溢出；简介居中 */
 #view-profile .pv-text { overflow: hidden; }
-#view-profile .pv-group .pv-text--wrap { justify-content: center !important; text-align: center !important; align-items: center; line-height: 1.5; }
+/* 简介槽:字号取 spec(30/1152),两行高正好填满 4.102% 的槽;更长的背景
+   截两行并显示省略号,而不是在行中间生硬切断 */
+#view-profile .pv-group .pv-text--wrap { justify-content: center !important; text-align: center !important; align-items: center;
+  font-size: 2.604cqw; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .pv-skill-cell .pv-cell-label, .pv-item-label { overflow: hidden; text-overflow: clip; }
 /* 模组封面：用相框镂空遮罩裁出插画，回形针留在上面 */
 .pv-module-art { rotate: none !important; box-shadow: none !important; filter: sepia(.3) brightness(.85);
@@ -699,3 +702,181 @@
 .pv-credits .pv-dialog-body { left: 21% !important; width: 58% !important; }
 .pv-dialog-body { overflow: hidden !important; }
 .pv-dialog-body { padding-left: 3.2cqw !important; padding-right: 3.2cqw !important; box-sizing: border-box; }
+
+/* ================= 2026-11-28 个人信息页：姓名编辑 / 线索概要 / 开源图标 ================= */
+
+/* 主页「开源」钮：GitHub Octocat 标记。SVG 走 CSS mask 上色，
+   颜色与相邻墨色图标一致（深焦棕 #2B1C0D），尺寸/位置由 spec 的 icon 框决定 */
+.pv-github-mark {
+  background-color: #2B1C0D;
+  -webkit-mask: url("assets/icons/github-mark.svg") center / contain no-repeat;
+          mask: url("assets/icons/github-mark.svg") center / contain no-repeat;
+}
+
+/* 姓名行：姓名文本 + 右侧羽毛笔，整行是一个可点开的按钮（无底框，不抢羊皮纸） */
+.pv-name-row {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1.2cqw;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  font-family: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+.pv-name-row:hover .pv-quill-edit { opacity: 1; translate: 0 -0.15cqw; }
+/* 姓名：flex 可收缩，超出自身宽度时单行省略；fitText 会同步缩小字号，
+   20 个汉字也尽量完整显示，而不是靠省略号裁掉 */
+.pv-name-row .pv-name-text {
+  position: static;
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.15;
+}
+/* 羽毛笔：尺寸对应 spec profile_quill 的 3.472%×2.246%（画布 1152×2048） */
+.pv-quill-edit {
+  position: static;
+  flex: none;
+  width: 3.6cqw;
+  height: 4.1cqw;
+  background-size: contain;
+  opacity: 0.85;
+  transition: opacity 160ms ease, translate 160ms ease;
+}
+
+/* 线索行（概览三行）：名字在左、概要右侧，单行省略，不换行、不越框 */
+.pv-clue-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1.4cqw;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pv-clue-row-name {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-clue-row.has-summary .pv-clue-row-name { max-width: 58%; }
+.pv-clue-row-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.92em;
+  letter-spacing: 0.02em;
+}
+
+/* 线索大面板：每行「名字 + 概要」，概要在剩余宽度里省略 */
+.pv-large-inner p.pv-clue-line {
+  display: flex;
+  align-items: baseline;
+  gap: 1.6cqw;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.pv-clue-line-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-clue-line-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.82em;
+  letter-spacing: 0.02em;
+}
+
+/* 姓名 / 背景编辑表单：羊皮纸底上的深棕墨字；可滚动但全局已隐藏滚动条 */
+.pv-profile-edit .pv-edit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5cqw;
+  overflow-y: auto !important;
+  padding-top: 0.8cqw !important;
+  padding-bottom: 0.8cqw !important;
+}
+.pv-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45cqw;
+  flex: none;
+}
+.pv-edit-label {
+  font-size: 2.7cqw;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #4a3218;
+}
+.pv-edit-input,
+.pv-edit-area {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: 2.6cqw;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+  color: #2B1D12;
+  background: rgba(255, 247, 226, 0.45);
+  border: 1px solid rgba(84, 56, 30, 0.55);
+  border-radius: 0.5cqw;
+  padding: 0.55cqw 1cqw;
+}
+.pv-edit-area {
+  resize: none;
+  min-height: 9cqw;
+}
+.pv-edit-input:focus,
+.pv-edit-area:focus {
+  outline: 2px solid rgba(125, 6, 3, 0.6);
+  outline-offset: 0;
+  background: rgba(255, 250, 234, 0.7);
+}
+.pv-edit-input.is-invalid {
+  border-color: #7d0603;
+  box-shadow: 0 0 0 1px rgba(125, 6, 3, 0.55);
+}
+.pv-edit-note {
+  margin: 0.2em 0 0;
+  font-size: 2.35cqw;
+  line-height: 1.55;
+  letter-spacing: 0.03em;
+  color: #6b4a26;
+}
+.pv-edit-actions {
+  display: flex;
+  gap: 2.4cqw;
+  justify-content: flex-end;
+  margin-top: 0.6cqw;
+}
+.pv-edit-actions .pv-card-btn {
+  font-size: 2.6cqw;
+}
+
+/* 编辑表单收紧：单行字段改为「标签在左、输入在右」，七项一屏放下，不用滚动 */
+.pv-profile-edit .pv-edit-body { gap: 1.1cqw; }
+.pv-edit-field:not(.pv-edit-field--area) { flex-direction: row; align-items: center; gap: 1.2cqw; }
+.pv-edit-field:not(.pv-edit-field--area) .pv-edit-label { flex: 0 0 15.5cqw; font-size: 2.3cqw; letter-spacing: .02em; white-space: nowrap; }
+.pv-edit-field:not(.pv-edit-field--area) .pv-edit-input { flex: 1 1 auto; min-width: 0; }
+.pv-edit-input, .pv-edit-area { font-size: 2.45cqw; padding: .4cqw .9cqw; }
+.pv-edit-area { min-height: 8cqw; }
+.pv-edit-label { font-size: 2.4cqw; }
+.pv-edit-note { font-size: 2.2cqw; line-height: 1.4; }

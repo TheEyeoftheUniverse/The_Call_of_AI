@@ -241,11 +241,38 @@ def create_trpg_app(plugin):
         """从请求中获取或生成 cookie ID"""
         return request.cookies.get("trpg_session", "")
 
+    def _player_error(exc: Exception) -> str:
+        """给玩家看的错误文案：去掉密钥/请求头/地址等内部细节，过长的异常原文不外露。"""
+        text = str(exc) or type(exc).__name__
+        text = re.sub(r"(?i)bearer\s+\S+|sk-[\w-]{8,}|https?://\S+|[A-Z_]{4,}=\S+", "***", text)
+        if "\n" in text or len(text) > 80:
+            return "模型这一轮没有给出可用的结果，这一轮没有生效，请重试。"
+        return text
+
+    def _build_catalog(module_data: dict) -> dict:
+        """线索 / 物品的一句话概要，供前端线索栏与获得提示使用（取模组 summary，缺省截 examine_text）。"""
+        out = {}
+        for name, obj in (module_data.get("objects") or {}).items():
+            if not isinstance(obj, dict):
+                continue
+            text = str(obj.get("summary") or obj.get("examine_text") or "").strip()
+            if len(text) > 40 and not obj.get("summary"):
+                text = text[:38] + "…"
+            out[str(name)] = {"summary": text, "kind": "clue" if obj.get("type") == "clue" else "item"}
+        for task in (module_data.get("preset_tasks") or {}).values():
+            report = task.get("report") if isinstance(task, dict) else None
+            if isinstance(report, dict) and isinstance(report.get("summaries"), dict):
+                for name, text in report["summaries"].items():
+                    out.setdefault(str(name), {"summary": str(text), "kind": "clue"})
+        return out
+
     def _serialize_state(state: dict) -> dict:
         """序列化游戏状态（处理 deque 等不可序列化类型，剔除前端不需要的大字段）"""
         if state is None:
             return None
         result = {}
+        if isinstance(state.get("module_data"), dict):
+            result["catalog"] = _build_catalog(state["module_data"])
         for key, value in state.items():
             if key == "module_data":
                 continue
@@ -1002,7 +1029,7 @@ def create_trpg_app(plugin):
                     logger.error(traceback.format_exc())
                     progress_payload = plugin.get_action_progress_payload(session_id)
                     _action_results[cookie_id] = {
-                        "error": str(e),
+                        "error": _player_error(e),
                         "telemetry": progress_payload.get("progress", {}),
                         "partial_results": progress_payload.get("partial_results", {}),
                         "retry_from_hint": progress_payload.get("retry_from_hint"),
@@ -1250,7 +1277,7 @@ def create_trpg_app(plugin):
                     logger.error(traceback.format_exc())
                     progress_payload = plugin.get_action_progress_payload(session_id)
                     _action_results[cookie_id] = {
-                        "error": str(e),
+                        "error": _player_error(e),
                         "telemetry": progress_payload.get("progress", {}),
                         "partial_results": progress_payload.get("partial_results", {}),
                         "retry_from_hint": progress_payload.get("retry_from_hint"),
@@ -1392,6 +1419,41 @@ def create_trpg_app(plugin):
         except Exception as e:
             logger.warning(f"[The Call of AI] 校验卡失败: {e}")
             return jsonify({"ok": False, "errors": [str(e)], "normalized": {}}), 500
+
+    @app.route("/trpg/api/character-card/update", methods=["POST"])
+    async def api_character_card_update():
+        """游戏中修改调查员姓名与背景（只收 name + background 六项；数值不许改）。"""
+        data = await request.get_json()
+        if not isinstance(data, dict):
+            return jsonify({"error": "body must be JSON object"}), 400
+        cookie_id = _get_cookie_id()
+        web_session = _web_sessions.get(cookie_id) if cookie_id else None
+        state = (
+            plugin.session_manager.get_session(web_session["session_id"])
+            if web_session and web_session.get("game_started") else None
+        )
+        if not state:
+            return jsonify({"error": "no active game"}), 404
+        card = state.get("character_card") if isinstance(state.get("character_card"), dict) else None
+        if card is None:
+            return jsonify({"error": "no character card"}), 404
+        if "name" in data:
+            name = character_card_module.sanitize_text(data.get("name"), character_card_module.MAX_NAME_LEN)
+            if not name:
+                return jsonify({"error": "姓名不能为空"}), 400
+            card["name"] = name
+            if isinstance(state.get("player"), dict):
+                state["player"]["name"] = name
+        bg_in = data.get("background")
+        if isinstance(bg_in, dict):
+            bg = card.setdefault("background", {})
+            for key in character_card_module.BACKGROUND_FIELDS:
+                if key in bg_in:
+                    bg[key] = character_card_module.sanitize_text(
+                        bg_in.get(key), character_card_module.MAX_BACKGROUND_FIELD_LENS[key]
+                    )
+        _persist_web_session(cookie_id)
+        return jsonify({"ok": True, "game_state": _serialize_state(state)})
 
     # 启动后台会话清理任务
     asyncio.ensure_future(_cleanup_stale_sessions())

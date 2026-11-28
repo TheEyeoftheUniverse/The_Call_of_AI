@@ -119,6 +119,8 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 .fx-echo-in{animation:fx-echo .7s ease-out}
 @keyframes fx-echo{0%{opacity:0;filter:blur(.4cqw)}100%{opacity:1;filter:none}}
 #story-copy.prose p.system-echo{font-family:ui-monospace,Menlo,monospace;font-size:2.7cqw;letter-spacing:.12em;color:#c9584a;text-shadow:0 0 .6cqw rgba(201,88,74,.55);border-left:.3cqw solid rgba(201,88,74,.5);padding-left:1.6cqw;animation:fx-echo .9s ease-out}
+/* 模型调用失败:正文里一行灰褐色小字,下一步交给重试弹窗 */
+#story-copy.prose p.turn-failed{font-size:3.05cqw;font-style:italic;color:#b3a191;-webkit-text-stroke:0;text-shadow:0 .15cqw .3cqw rgba(0,0,0,.7);opacity:.9}
 .input.fx-possessed{color:#d0645a;text-shadow:0 0 .6cqw rgba(208,100,90,.6)}
 
 /* 正文：霞鹜文楷（OFL，调查员手稿感），白字 + 黑色描边阴影，字号加大、行距放宽 */
@@ -151,9 +153,9 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 @keyframes fx-danger{50%{box-shadow:inset 0 0 0 30cqw rgba(190,22,14,.78),0 0 2.2cqw rgba(230,40,25,.95)}}
 #map-inner .node.is-npc{box-shadow:inset 0 0 0 30cqw rgba(40,110,52,.55),0 0 1.2cqw rgba(70,170,90,.6);border-radius:50%}
 #screen[data-reduce-horror="1"] #map-inner .node.is-danger{animation:none}
-/* 正文区一直延伸到地图下方：主持人铭牌浮在文字之上，滚动条贯通；首行从铭牌下面开始 */
-#story-label{z-index:3}
-#story-copy.prose{padding-top:7.2cqw;
+/* 正文区一直延伸到地图下方，滚动条贯通；主持人铭牌已去掉，首行从正文区顶部开始 */
+#story-label{z-index:3;display:none}
+#story-copy.prose{padding-top:2cqw;
   -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 1.5%,#000 93%,transparent 100%);
           mask-image:linear-gradient(to bottom,transparent 0,#000 1.5%,#000 93%,transparent 100%)}
 
@@ -221,3 +223,22 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
   font-weight:900;text-shadow:0 .12cqw 0 rgba(255,236,196,.5),0 -.05cqw 0 rgba(40,24,10,.35)}
 #view-profile .pv-text,#view-home .pv-text{font-weight:900}
 .pv-dialog-body{font-weight:600}
+
+/* ── 获得物品 / 线索（acquire.js）：暗幕 + 一张卡，图标烛光，点任意处跳下一条 ── */
+#acq-overlay{position:absolute;inset:0;z-index:1650;display:none;pointer-events:auto}
+#acq-overlay.is-open{display:block;animation:acqFadeIn .3s ease-out}
+#acq-overlay.is-closing{opacity:0;transition:opacity .25s ease}
+@keyframes acqFadeIn{from{opacity:0}to{opacity:1}}
+.acq-veil{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 46%,rgba(42,28,16,.94) 0%,rgba(14,9,5,.97) 55%,rgba(4,3,2,.99) 100%)}
+.acq-stage{position:absolute;left:6%;right:6%;top:20%;bottom:18%;display:flex;align-items:center;justify-content:center;text-align:center}
+.acq-card{display:flex;flex-direction:column;align-items:center;gap:2.4cqw;opacity:0;transform:translateY(1.6cqw);transition:opacity .3s ease,transform .3s ease}
+.acq-card.is-in{opacity:1;transform:none}
+.acq-kind{font-size:3.4cqw;letter-spacing:.35em;color:#e9c98f;text-shadow:0 0 .3cqw #000,0 .2cqw .5cqw #000}
+.acq-icon{width:28cqw;height:28cqw;background:center/contain no-repeat;animation:acqGlow 2.6s ease-in-out infinite}
+@keyframes acqGlow{0%,100%{filter:drop-shadow(0 0 1.6cqw rgba(224,152,70,.6))}50%{filter:drop-shadow(0 0 3cqw rgba(241,180,90,.85))}}
+.acq-name{font-size:6.2cqw;font-weight:900;letter-spacing:.06em;color:#fff;
+  -webkit-text-stroke:.32cqw rgba(8,5,2,.92);paint-order:stroke fill;
+  text-shadow:0 .15cqw .3cqw #000,0 0 2cqw rgba(0,0,0,.9)}
+.acq-summary{font-size:3.4cqw;line-height:1.6;color:#e2cfae;margin:0;max-width:64cqw;
+  -webkit-text-stroke:.24cqw rgba(8,5,2,.8);paint-order:stroke fill;text-shadow:0 .15cqw .3cqw rgba(0,0,0,.8);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

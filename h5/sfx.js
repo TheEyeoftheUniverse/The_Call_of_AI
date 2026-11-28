@@ -11,7 +11,8 @@
  *   - 首次用户交互(pointerdown / keydown)时创建并 resume AudioContext;此前只预取字节。
  *   - 开关跟随 localStorage['ui-settings'].sound(默认 true),监听 storage 与
  *     自定义事件 tcoai:settings;关掉时停掉正在循环的声音。
- *   - 弱化恐怖开关(window.tcoaiReduceHorror())为真时,惊吓类音效音量 ×0.4。
+ *   - 弱化恐怖开关(window.tcoaiReduceHorror())为真时,惊吓类音效完全不播放,
+ *     环境音音量 ×0.5;其余音效照常。
  *   - 任何失败静默降级,不抛错,也不阻塞页面。
  */
 (function () {
@@ -23,9 +24,10 @@
     'whisper', 'dice_roll', 'dice_land', 'knock', 'glitch'
   ];
 
-  // 弱化恐怖时压到 0.4 倍的音效
-  var REDUCED = { sting_threat: 1, whisper: 1, glitch: 1, heartbeat: 1 };
-  var REDUCE_GAIN = 0.4;
+  // 弱化恐怖时完全不播放的惊吓音效
+  var SILENT_WHEN_REDUCED = { sting_threat: 1, whisper: 1, heartbeat: 1, knock: 1, glitch: 1 };
+  // 弱化恐怖时降低音量的其余音效(倍数)
+  var QUIET_WHEN_REDUCED = { ambience_house: 0.5 };
 
   var DEFAULT_VOLUME = 0.8;
   var LOOP_FADE_IN = 2000;   // loop 默认淡入 ms
@@ -71,7 +73,7 @@
 
   function gainFor(name, opts) {
     var v = normVolume(opts && opts.volume);
-    if (REDUCED[name] && reduceHorror()) v *= REDUCE_GAIN;
+    if (QUIET_WHEN_REDUCED[name] && reduceHorror()) v *= QUIET_WHEN_REDUCED[name];
     return v;
   }
 
@@ -232,6 +234,7 @@
   function play(name, opts) {
     try {
       if (NAMES.indexOf(name) < 0) return null;
+      if (reduceHorror() && SILENT_WHEN_REDUCED[name]) return null;
       if (!enabled()) return null;
       var c = ensureContext();
       if (!c) return null;
@@ -256,6 +259,7 @@
   function loop(name, opts) {
     try {
       if (NAMES.indexOf(name) < 0) return null;
+      if (reduceHorror() && SILENT_WHEN_REDUCED[name]) return null;
       if (loops[name]) return loops[name];      // 幂等:同一名字不叠两层
       if (!enabled()) return null;
       var c = ensureContext();

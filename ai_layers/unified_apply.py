@@ -184,8 +184,8 @@ def validate_and_build_changes(judgment: dict, module_data: dict) -> tuple[dict,
                 dropped.append(f"npc_attitude_updates[{name}]: unknown npc")
                 continue
             clean[str(name)] = {"trust_tier": tier or None, "attitude_note": str(upd.get("attitude_note") or "")}
-        if clean:
-            changes["npc_updates"] = clean
+        for npc_name, npc_update in clean.items():
+            changes.setdefault("npc_updates", {}).setdefault(npc_name, {}).update(npc_update)
 
     # ---- 威胁实体（第 12 项）/跨墙（第 13 项）：程序验条件/墙对确实存在于模组数据 ----
     threat_j = judgment.get("threat_entity_judgment")
@@ -277,6 +277,164 @@ def validate_and_build_changes(judgment: dict, module_data: dict) -> tuple[dict,
 
 
 # ----------------------------------------------------------------------
+# 取物强制校验：线索 / 物品增减 / 标记只认模组数据与本轮程序裁定（不信模型自报）
+# ----------------------------------------------------------------------
+def _needs_skill_check(obj: dict) -> bool:
+    return "{检定:" in str((obj or {}).get("description") or "")
+
+
+def _blocked_by_npc(obj: dict, game_state: dict) -> bool:
+    """blocked_when.npc 条件成立 → 该物件此刻拿不到（目前只支持 field=location / op===）。"""
+    blocked = (obj or {}).get("blocked_when")
+    npc_rule = blocked.get("npc") if isinstance(blocked, dict) else None
+    if not isinstance(npc_rule, dict):
+        return False
+    if str(npc_rule.get("field") or "") != "location" or str(npc_rule.get("op") or "") != "==":
+        return False
+    npc_id = str(npc_rule.get("id") or "")
+    value = str(npc_rule.get("value") or "")
+    runtime = (((game_state or {}).get("world_state") or {}).get("npcs") or {}).get(npc_id)
+    runtime_loc = runtime.get("location") if isinstance(runtime, dict) else None
+    return bool(npc_id) and str(runtime_loc or "") == value
+
+
+def protected_flags(module_data: dict) -> set[str]:
+    """模组里由程序认的标记全集：模型只能写不在此集合里的新标记（纯叙事记账）。"""
+    flags: set[str] = set()
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "initial_flags" and isinstance(value, dict):
+                    flags.update(str(k) for k in value.keys())
+                if key == "flag" and isinstance(value, str) and value:
+                    flags.add(value)
+                if key == "set_flags" and isinstance(value, dict):
+                    flags.update(str(k) for k in value.keys())
+                if isinstance(key, str) and key.endswith("_flag") and isinstance(value, str) and value:
+                    flags.add(value)
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(module_data or {})
+    return flags
+
+
+def enforce_acquisitions(
+    changes: dict,
+    game_state: dict,
+    module_data: dict,
+    rule_result: dict,
+    location: str,
+) -> list[str]:
+    """强制裁剪线索 / 物品增减 / 标记，原地修改 changes，返回被丢弃项说明。
+
+    线索与可拿取物品必须是模组 objects 里、就在本轮行动地点、本轮检定成功（若物件
+    要求）且未被在场 NPC 挡住的物件；标记不得覆盖模组里的程序标记（结局、守卫、任务）。
+    """
+    dropped: list[str] = []
+    if not isinstance(changes, dict):
+        return dropped
+
+    objects = (module_data or {}).get("objects")
+    objects = objects if isinstance(objects, dict) else {}
+    world_state = (game_state or {}).get("world_state") or {}
+    player = (game_state or {}).get("player") or {}
+    found_clues = set(world_state.get("clues_found") or [])
+    inventory = list(player.get("inventory") or [])
+    here = str(location or "")
+    rule_result = rule_result if isinstance(rule_result, dict) else {}
+    check_passed = rule_result.get("check_type") == "skill_check" and bool(rule_result.get("success"))
+
+    # ---- 线索：模组线索物件 + 就在原地 + 未拥有 + 检定门槛 + 未被 NPC 挡住 ----
+    clues = changes.get("clues")
+    if isinstance(clues, list):
+        kept_clues: list[str] = []
+        for raw in clues:
+            name = str(raw)
+            obj = objects.get(name)
+            if not isinstance(obj, dict) or obj.get("type") != "clue":
+                dropped.append(f"clues '{name}': 不是模组线索物件")
+                continue
+            if name in found_clues:
+                continue  # 已经拥有：静默去掉
+            if str(obj.get("location") or "") != here:
+                dropped.append(f"clues '{name}': 不在本轮行动地点 {here or '(空)'}")
+                continue
+            if _blocked_by_npc(obj, game_state):
+                dropped.append(f"clues '{name}': 被在场 NPC 挡住")
+                continue
+            if _needs_skill_check(obj) and not check_passed:
+                dropped.append(f"clues '{name}': 需要本轮检定成功")
+                continue
+            kept_clues.append(name)
+        if kept_clues:
+            changes["clues"] = kept_clues
+        else:
+            changes.pop("clues", None)
+
+    # ---- 获得物品：可拿取 + 就在原地 + 未拥有 + 检定门槛 + 未被 NPC 挡住 ----
+    added = changes.get("inventory_add")
+    if isinstance(added, list):
+        kept_items: list[str] = []
+        for raw in added:
+            name = str(raw)
+            obj = objects.get(name)
+            if not isinstance(obj, dict) or not obj.get("can_take"):
+                dropped.append(f"inventory_add '{name}': 不是可拿取物件")
+                continue
+            if str(obj.get("location") or "") != here:
+                dropped.append(f"inventory_add '{name}': 不在本轮行动地点 {here or '(空)'}")
+                continue
+            if name in inventory:
+                dropped.append(f"inventory_add '{name}': 已在玩家背包")
+                continue
+            if _blocked_by_npc(obj, game_state):
+                dropped.append(f"inventory_add '{name}': 被在场 NPC 挡住")
+                continue
+            if _needs_skill_check(obj) and not check_passed:
+                dropped.append(f"inventory_add '{name}': 需要本轮检定成功")
+                continue
+            kept_items.append(name)
+        if kept_items:
+            changes["inventory_add"] = kept_items
+        else:
+            changes.pop("inventory_add", None)
+
+    # ---- 失去物品：只保留背包里确实有的 ----
+    removed = changes.get("inventory_remove")
+    if isinstance(removed, list):
+        kept_removed = [str(x) for x in removed if str(x) in inventory]
+        lost = [str(x) for x in removed if str(x) not in inventory]
+        if lost:
+            dropped.append(f"inventory_remove: 不在玩家背包 {lost}")
+        if kept_removed:
+            changes["inventory_remove"] = kept_removed
+        else:
+            changes.pop("inventory_remove", None)
+
+    # ---- 标记：模组程序标记一律不接受模型覆盖 ----
+    flags = changes.get("flags")
+    if isinstance(flags, dict):
+        protected = protected_flags(module_data)
+        kept_flags: dict = {}
+        for name, value in flags.items():
+            key = str(name)
+            if key in protected:
+                dropped.append(f"flags '{key}': 受保护的程序标记")
+                continue
+            kept_flags[key] = value
+        if kept_flags:
+            changes["flags"] = kept_flags
+        else:
+            changes.pop("flags", None)
+
+    return dropped
+
+
+# ----------------------------------------------------------------------
 # 记忆增量（清单 27）与 companion_commands / direction（10/11）：
 # 属判定侧结构，程序合并存储；这里只做形状归一，不写存储（接线工单 B）。
 # ----------------------------------------------------------------------
@@ -288,6 +446,7 @@ def extract_memory_delta(judgment: dict) -> dict:
         "topics_discussed": [str(x) for x in (delta.get("topics_discussed") or []) if x],
         "answered_questions": [str(x) for x in (delta.get("answered_questions") or []) if x],
         "promises": [str(x) for x in (delta.get("promises") or []) if x],
+        "world_facts": [str(x)[:40] for x in (delta.get("world_facts") or []) if x][:3],
     }
     return out
 

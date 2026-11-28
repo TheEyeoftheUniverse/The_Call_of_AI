@@ -6,8 +6,8 @@
  * 二、恐怖演出：画面震动 / 持续颤抖 / 暗角脉冲 / 激活态闪现 / 手机震动 / 乱码闪烁 /
  *    渐进文字 / 伪系统消息 / 往输入框里「替你」打字。
  *    由 wiring.js 在回合结果落地后调用（理智、生命变化，危险实体激活，模组演出标签）。
- * 三、弱化恐怖：所有演出照常发生，只是减弱——幅度更小、时间更短、颜色更淡、震动更轻。
- *    手机震动另受设置里的「震动」开关控制。
+ * 三、弱化恐怖：惊吓类演出直接跳过（不震屏 / 不手机震动 / 不闪暗角），背景用温和版本，
+ *    红字只「醒来」不闪烁；非弱化模式行为不变。手机震动另受设置里的「震动」开关控制。
  *
  * 全部静默降级：任何一步出错都不挡正文。
  */
@@ -28,7 +28,7 @@
   // 子节点（micro_scenes）进入时的背景图
   const MICRO_ART = { master_bedroom_peek: 'peek', guest_bedroom_peek: 'peek', study_peek: 'peek', kitchen_suicide: 'kitchen_knife' };
   // 弱化恐怖时换用的温和版本（同一场景：远/低机位、暖光、无畸形与血色；管家的头始终在画框外）
-  const SOFT_VARIANT = { living_room: 'living_room_soft', living_room_active: 'living_room_active_soft', living_room_abnormal: 'living_room_active_soft' };
+  const SOFT_VARIANT = { living_room: 'living_room_soft', living_room_active: 'living_room_soft', living_room_abnormal: 'living_room_soft' };
   const soften = (key) => (key && reduced() && SOFT_VARIANT[key]) || key;
   const sceneUrl = (key) => 'assets/scenes/' + key + '.webp';
 
@@ -76,6 +76,8 @@
     img.onload = () => {
       if (sceneKey !== key) return;
       const next = layers[1 - sceneFront];
+      if (reduced()) next.style.transitionDuration = '1200ms';
+      else next.style.removeProperty('transition-duration');
       next.style.backgroundImage = 'url("' + url + '")';
       next.classList.add('is-on');
       layers[sceneFront].classList.remove('is-on');
@@ -141,6 +143,7 @@
 
   // 画面震动：amp 为幅度（cqw），ms 为时长
   function shake(amp, ms) {
+    if (reduced()) return;
     screen.style.setProperty('--fx-amp', (amp * k()).toFixed(2) + 'cqw');
     screen.style.setProperty('--fx-dur', Math.round(ms * (reduced() ? 0.6 : 1)) + 'ms');
     restartClass(screen, 'fx-shake');
@@ -151,18 +154,20 @@
   let threatTimer = 0;
   function tremble(on) {
     const map = document.getElementById('map-inner');
-    if (map) map.classList.toggle('is-threat', !!on);
-    if (on && !threatTimer) {
+    if (map) map.classList.toggle('is-threat', !!on);   // 染红保留
+    const trembling = !!on && !reduced();               // 弱化时不颤抖
+    if (trembling && !threatTimer) {
       const tick = () => {
         threatTimer = setTimeout(() => {
           if (!threatTimer) return;
+          if (reduced()) { threatTimer = 0; return; }
           shake(0.4, 280);
           buzz([35]);
           tick();
         }, 7000 + Math.random() * 7000);
       };
       tick();
-    } else if (!on && threatTimer) {
+    } else if (!trembling && threatTimer) {
       clearTimeout(threatTimer);
       threatTimer = 0;
     }
@@ -170,6 +175,7 @@
 
   // 暗角脉冲：color = 'blood' | 'void'
   function pulse(color, ms) {
+    if (reduced()) return;
     const v = el('fx-vignette', 'fx-vignette');
     v.dataset.tone = color;
     v.style.setProperty('--fx-peak', String(reduced() ? 0.45 : 0.95));
@@ -196,6 +202,7 @@
   }
 
   function buzz(pattern) {
+    if (reduced()) return;
     if (!vibrateAllowed() || !navigator.vibrate) return;
     const p = reduced() ? pattern.slice(0, 1).map((t) => Math.round(t * 0.5)) : pattern;
     try { navigator.vibrate(p); } catch (e) { /* 不支持就算了 */ }
@@ -210,6 +217,12 @@
   // bursts：连闪几轮；每轮 6 次乱码替换（原项目参数），轮与轮之间停一下。
   // 返回 Promise：全部 burst 结束时 resolve，流式正文要等它再继续。
   function glitchSpan(span, bursts) {
+    if (reduced()) {
+      // 弱化：不替换字符、不闪烁，只让红字以「醒来」的暗红色出现
+      if (!span) return Promise.resolve();
+      span.classList.add('is-awake');
+      return new Promise((resolve) => setTimeout(resolve, 600));
+    }
     if (window.Sfx) window.Sfx.play('glitch', { volume: 0.45 });
     if (!span) return Promise.resolve();
     const original = span.dataset.text || span.textContent;
@@ -303,14 +316,24 @@
 
   async function playEffects(effects, appendParagraph) {
     let prev = null;
+    let prevParagraph = null;
     for (const eff of (Array.isArray(effects) ? effects : [])) {
       if (!eff || typeof eff !== 'object') continue;
       if (!['paragraph', 'system_echo', 'inject_input'].includes(eff.type)) continue;
-      const wait = Number.isFinite(eff.delay_ms) && eff.delay_ms >= 0 ? eff.delay_ms
+      let wait = Number.isFinite(eff.delay_ms) && eff.delay_ms >= 0 ? eff.delay_ms
         : (prev === 'paragraph' && eff.type === 'paragraph' ? 500 : 800);
+      if (eff.type === 'paragraph') {
+        // 弱化:与上一段完全相同的段落不再重复刷屏(疯狂结局的连发「看见你了。」)
+        if (reduced() && eff.content === prevParagraph) continue;
+        prevParagraph = eff.content;
+        if (reduced()) wait = Math.max(600, wait);   // 段落之间至少停 600ms
+      }
       await sleep(wait);
       if (eff.type === 'paragraph') await appendParagraph(eff.content, 'host');
-      else if (eff.type === 'system_echo') { await appendParagraph(eff.content, 'system-echo'); if (window.Sfx) window.Sfx.play('whisper', { volume: 0.6 }); shake(0.35, 260); buzz([25]); }
+      else if (eff.type === 'system_echo') {
+        await appendParagraph(eff.content, 'system-echo');
+        if (!reduced()) { if (window.Sfx) window.Sfx.play('whisper', { volume: 0.6 }); shake(0.35, 260); buzz([25]); }
+      }
       else if (eff.type === 'inject_input') await injectInput(eff.content);
       prev = eff.type;
     }
@@ -389,8 +412,10 @@
         shake(0.45 + Math.min(sanLoss, 8) * 0.12, 520 + sanLoss * 40);
         pulse('void', 1400 + sanLoss * 80);
         buzz([40, 50, 90]);
-        if (window.Sfx) window.Sfx.play('heartbeat', { volume: 0.8 });
-        if (sanLoss >= 5) setTimeout(blink, 300);
+        if (!reduced()) {
+          if (window.Sfx) window.Sfx.play('heartbeat', { volume: 0.8 });
+          if (sanLoss >= 5) setTimeout(blink, 300);
+        }
       }
       if (hpLoss > 0) {
         shake(0.7 + Math.min(hpLoss, 5) * 0.15, 600);
