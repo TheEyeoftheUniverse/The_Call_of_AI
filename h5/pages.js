@@ -27,8 +27,9 @@
   // TODO(定稿)：制作人员名单；开源许可（引擎 AGPL）与 AI 使用披露口径待与创作手记对齐
   const CREDITS_PARAGRAPHS = [
     '— 策划 —', 'salmonrun',
-    '— 程序 —', 'DeepSeek V4.1 Flash　GLM-5.3 Flash　Qwen3.8 27B　Kimi K3.1 Pro　GPT-6.2 Sol　Muse Wonder',
+    '— 程序 —', 'DeepSeek V4.1 Flash　GLM-5.3 Flash　Qwen3.8 27B　Kimi K3.1 Pro　GPT-6.2 Sol　Muse Wonder　Claude Opus 5.5　Claude Opus 4.7　GPT 5.6',
     '— 美术 —', 'GPT Image 2.5　Gemini 3 Pro Image　Claude Opus 5.5　MiniMax H3',
+    '— 音乐 / 音效 —', 'ACE-Step v1.5 XL　Claude Opus 5.5',
     '剧情主持由大语言模型实时生成'
   ];
   // TODO(定稿)：玩法说明三段文案（面向没玩过 CoC 跑团的评委/玩家）
