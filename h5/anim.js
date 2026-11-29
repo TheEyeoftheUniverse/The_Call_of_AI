@@ -151,7 +151,7 @@
       S.broken[name] = true;
       if (S.mode === name) stop();
     });
-    video.src = ASSET[name];
+    video.src = (window.TcoaiMedia && window.TcoaiMedia[ASSET[name]]) || ASSET[name];   // 开场已整段下载的优先
     document.body.append(video);
     S.videos[name] = video;
     return video;
@@ -249,7 +249,7 @@
   // 眨眼音效：黏糊糊的湿声（主开发者 2026-11-28 定），比发光音效轻
   function playBlinkSfx() {
     if (!sfxAllowed()) return;
-    if (!S.blinkSfx) { S.blinkSfx = new Audio('assets/blink-sfx.m4a?v=20261129'); S.blinkSfx.preload = 'auto'; }
+    if (!S.blinkSfx) { S.blinkSfx = new Audio((window.TcoaiMedia && window.TcoaiMedia['assets/blink-sfx.m4a?v=20261129']) || 'assets/blink-sfx.m4a?v=20261129'); S.blinkSfx.preload = 'auto'; }
     try { S.blinkSfx.currentTime = 0; S.blinkSfx.volume = 0.55; const p = S.blinkSfx.play(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* 忽略 */ }
   }
   function fadeSfx() {
@@ -290,7 +290,14 @@
     void S.canvas.offsetWidth;   // 先落定 display，透明度过渡才会生效
     S.canvas.style.opacity = '1';
     if (S.hideTimer) window.clearTimeout(S.hideTimer);
-    S.hideTimer = window.setTimeout(() => { S.hideTimer = 0; if (S.mode === name) staticFrame(false); }, FADE_MS + 30);
+    // 视频真的有画面了才藏静态外框；视频还没缓冲好时外框一直留着，不会出现「外框消失」的空档
+    const hideWhenReady = () => {
+      S.hideTimer = 0;
+      if (S.mode !== name) return;
+      if (video.readyState >= 2 && video.currentTime > 0.04) staticFrame(false);
+      else S.hideTimer = window.setTimeout(hideWhenReady, 60);
+    };
+    S.hideTimer = window.setTimeout(hideWhenReady, FADE_MS + 30);
   }
 
   // 淡出后再停：淡出期间视频继续播放并绘制，静态外框从下面逐渐露出
@@ -352,6 +359,16 @@
       }, ms);
     }, delay);
   }
+
+  // 开场加载门把视频整段下载成 blob 后通知过来：还没在播放的视频换成本地 blob，之后播放不再走网络
+  window.addEventListener('tcoai:media', (e) => {
+    Object.keys(ASSET).forEach((name) => {
+      const video = S.videos[name];
+      if (ASSET[name] !== e.detail || !video || S.mode === name) return;
+      video.src = window.TcoaiMedia[e.detail];
+      try { video.load(); } catch (err) { /* 忽略 */ }
+    });
+  });
 
   function boot() {
     if (S.booted) return;

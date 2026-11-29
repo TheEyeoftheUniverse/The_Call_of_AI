@@ -109,13 +109,16 @@
     return out;
   }
   function abs(u) { try { return new URL(u, location.href).href; } catch (e) { return u; } }
-  // 揭盖前只等主页本身（主页图 + 字体），最多 8 秒；游戏页、弹窗、个人信息页的图揭盖后在后台预热。
-  // （之前把整个游戏页和弹窗都算进揭盖条件，手机网络下要等十几二十秒，期间什么都点不了）
+  // 揭盖前把要用到的都准备好：主页、游戏页、弹窗与设置、个人信息页、全部场景插画、两种字重、
+  // 发光眼 / 眨眼动画视频（整段下载进缓存）。进度条显示百分比；只有音乐与音效在揭盖后由播放器自己加载。
+  // 45 秒兜底，网络再差也不会把人一直关在外面。
   var must = new Set();
-  urlsIn(document.getElementById('view-home')).forEach(function (u) { must.add(abs(u)); });
+  urlsIn(document.getElementById('screen')).forEach(function (u) { must.add(abs(u)); });
+  specUrls('spec-settings-data').concat(specUrls('spec-profile-data')).forEach(function (u) { must.add(abs(u)); });
+  try { window.Horror.allSceneUrls().forEach(function (u) { must.add(abs(u)); }); } catch (e) {}
+  var media = ['assets/frame-waiting.mp4?v=20261129b', 'assets/frame-blink.mp4', 'assets/blink-sfx.m4a?v=20261129'];
+  window.TcoaiMedia = {};   // 相对路径 → 已整段下载好的 blob 地址（anim.js 优先用它，播放时不再走网络）
   var rest = [];
-  urlsIn(document.getElementById('screen')).forEach(function (u) { u = abs(u); if (!must.has(u)) rest.push(u); });
-  specUrls('spec-settings-data').concat(specUrls('spec-profile-data')).forEach(function (u) { u = abs(u); if (!must.has(u) && rest.indexOf(u) < 0) rest.push(u); });
   function warmRest() {
     // 3 路并行预热，游戏页的图排在最前（rest 里先放的就是它们）
     var i = 0;
@@ -125,17 +128,29 @@
   var text = cover.querySelector('.boot-text');
   try {
     var font = document.fonts && document.fonts.load
-      ? document.fonts.load('500 16px "Noto Serif SC"', '调查员')
+      ? Promise.all([document.fonts.load('500 16px "Noto Serif SC"', '调查员'), document.fonts.load('900 16px "Noto Serif SC"', '调查员')])
       : Promise.resolve();
     var list = Array.from(must), done = 0, total = list.length + 1;
     var tick = function () {
       done += 1;
       if (text) text.textContent = '门缝里透出微光…… ' + Math.min(100, Math.round(done / total * 100)) + '%';
     };
-    var jobs = list.map(function (u) { return decodeOne(u).then(tick); }).concat([font.then(tick, tick)]);
-    Promise.race([Promise.allSettled(jobs), new Promise(function (r) { setTimeout(r, 8000); })]).then(reveal);
+    total += media.length;
+    var fetchAll = function (u) {
+      return fetch(u).then(function (r) { return r.ok ? r.blob() : null; })
+        .then(function (b) {
+          if (!b) return;
+          window.TcoaiMedia[u] = URL.createObjectURL(b);
+          window.dispatchEvent(new CustomEvent('tcoai:media', { detail: u }));
+        })
+        .catch(function () {});
+    };
+    var jobs = list.map(function (u) { return decodeOne(u).then(tick); })
+      .concat(media.map(function (u) { return fetchAll(u).then(tick); }))
+      .concat([font.then(tick, tick)]);
+    Promise.race([Promise.allSettled(jobs), new Promise(function (r) { setTimeout(r, 45000); })]).then(reveal);
   } catch (e) { reveal(); }
-  setTimeout(reveal, 9000);
+  setTimeout(reveal, 46000);
 })();
 </script>
 </body>

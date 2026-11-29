@@ -692,7 +692,16 @@
     if (lastState) window.Horror.updateScene(lastState[0], lastState[1]);
   });
 
+  // 开场加载门用：所有场景插画（含激活态 / 温和版 / 子节点图）
+  function allSceneUrls() {
+    const keys = new Set(SCENES);
+    [ACTIVE_VARIANT, FLASH_ART, SOFT_VARIANT, MICRO_ART].forEach((m) => Object.values(m).forEach((k) => keys.add(k)));
+    keys.add('guest_bedroom_closed');
+    return Array.from(keys).map(sceneUrl);
+  }
+
   window.Horror = {
+    allSceneUrls,
     snapshot,
     prepareTurn,
     glitchBeat,
