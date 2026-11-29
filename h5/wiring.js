@@ -295,6 +295,7 @@
   // 开局一律带上当前调查员卡（主页角色卡里看到的那张；没有就先随机一张），
   // 保证主页卡与局内个人信息是同一个人
   async function startGame(forceNew, card) {
+    showEnterVeil();   // 一点就盖上：等 /start 返回期间也有反馈，不会像卡住
     const body = { module_index: S.moduleIndex };
     if (forceNew) body.force_new = true;
     if (!card) {
@@ -305,6 +306,7 @@
     const res = await api('/start', { method: 'POST', body: withCustomApi(body) });
 
     if (res.status === 409 && !forceNew) {
+      hideEnterVeil();
       dialog({
         title: '继续游戏',
         paragraphs: ['检测到未完成的存档。开始新游戏会覆盖当前进度，是否继续？'],
@@ -316,6 +318,7 @@
       return;
     }
     if (!res.ok) {
+      hideEnterVeil();
       const err = payloadOf(res);
       const msg = err.error || ('开始游戏失败（HTTP ' + res.status + '）');
       if (err.quota_exhausted) {
@@ -332,8 +335,10 @@
 
   // 继续 → POST /resume → 切游戏页
   async function resumeGame() {
+    showEnterVeil();
     const res = await api('/resume', { method: 'POST', body: {} });
     if (!res.ok) {
+      hideEnterVeil();
       const msg = payloadOf(res).error || ('恢复存档失败（HTTP ' + res.status + '）');
       dialog({ title: '继续游戏', paragraphs: [String(msg)] });
       return;
@@ -343,10 +348,73 @@
   }
 
   // ── 进游戏页 ─────────────────────────────────────────────────
+  // ── 进游戏的遮罩：盖住切页，等游戏页的图解码完（最多 6 秒）再淡出并播入场动效 ──
+  // 只解码已经在页面上的图，不额外构建任何界面；任何一步失败都直接揭开，绝不把人关在外面。
+  function gameImageUrls() {
+    const urls = new Set();
+    const screen = document.getElementById('screen');
+    if (!screen) return [];
+    const skip = new Set(['view-home', 'view-profile', 'pv-modal-layer', 'enter-veil']);
+    for (const top of screen.children) {
+      if (skip.has(top.id)) continue;
+      for (const el of [top].concat(Array.from(top.querySelectorAll('*')))) {
+        const bg = getComputedStyle(el).backgroundImage || '';
+        const re = /url\(["']?([^"')]+)["']?\)/g;
+        let m;
+        while ((m = re.exec(bg))) urls.add(m[1]);
+        if (el.tagName === 'IMG' && el.src) urls.add(el.src);
+      }
+    }
+    return Array.from(urls);
+  }
+  function decodeUrl(url) {
+    return new Promise((resolve) => {
+      const im = new Image();
+      im.onload = () => { (im.decode ? im.decode() : Promise.resolve()).then(resolve, resolve); };
+      im.onerror = () => resolve();
+      im.src = url;
+    });
+  }
+  function showEnterVeil() {
+    const screen = document.getElementById('screen');
+    if (!screen) return null;
+    let veil = document.getElementById('enter-veil');
+    if (!veil) {
+      veil = document.createElement('div');
+      veil.id = 'enter-veil';
+      veil.innerHTML = '<div class="enter-veil-eye"></div><div class="enter-veil-text">推开那扇门……</div>';
+      screen.append(veil);
+    }
+    veil.classList.add('is-on');
+    return veil;
+  }
+  function hideEnterVeil() {
+    const veil = document.getElementById('enter-veil');
+    if (veil) veil.classList.remove('is-on');
+  }
+  async function liftEnterVeil(veil) {
+    if (!veil) return;
+    const started = Date.now();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const jobs = gameImageUrls().map(decodeUrl);
+    await Promise.race([Promise.all(jobs), sleep(6000)]);
+    await sleep(Math.max(0, 350 - (Date.now() - started)));
+    const screen = document.getElementById('screen');
+    if (screen && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      screen.classList.remove('is-entering');
+      void screen.offsetWidth;
+      screen.classList.add('is-entering');
+      setTimeout(() => screen.classList.remove('is-entering'), 1400);
+    }
+    veil.classList.remove('is-on');
+  }
+
   function enterGame(data) {
     const payload = isPlainObject(data) ? data : {};
+    const veil = showEnterVeil();
     if (Array.isArray(payload.chat_messages)) renderMessages(payload.chat_messages);
     setView('game');
+    liftEnterVeil(veil).catch(() => { if (veil) veil.classList.remove('is-on'); });
     applyState(payload);
     if (window.Horror && Array.isArray(payload.theatrical_effects) && payload.theatrical_effects.length) {
       window.Horror.playEffects(payload.theatrical_effects, (text, kind) =>

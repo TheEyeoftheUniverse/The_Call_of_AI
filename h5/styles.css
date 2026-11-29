@@ -248,3 +248,20 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 
 /* 客厅管家激活 / 异常态：放大并贴底裁切，画面里最多只留到它的肩膀 */
 .scene-layer[data-key="living_room_abnormal"],.scene-layer[data-key="living_room_active"],.scene-layer[data-key="living_room_active_soft"]{background-size:auto 135%;background-position:center 100%}
+
+/* 进游戏遮罩（wiring.js showEnterVeil / liftEnterVeil）：与开场加载同款的呼吸金眼 */
+#enter-veil{position:absolute;inset:0;z-index:3100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4cqw;
+  background:radial-gradient(ellipse at 50% 45%,#2a1c10 0%,#120c07 55%,#080604 100%);opacity:0;pointer-events:none;transition:opacity .45s ease}
+#enter-veil.is-on{opacity:1;pointer-events:auto;transition:none}
+#enter-veil.is-on{display:flex !important}   /* 主页视图会隐藏其他子元素，盖上时强制显示 */
+.enter-veil-eye{width:30cqw;height:30cqw;background:url("assets/boot-eye.webp") center/contain no-repeat;animation:bootBreath 2.6s ease-in-out infinite,bootGlow 2.6s ease-in-out infinite}
+.enter-veil-text{font-size:3.2cqw;letter-spacing:.35em;color:rgba(226,200,150,.7)}
+/* 入场：遮罩淡出时各部分依次进场；只用 opacity / translate / scale 独立属性 */
+@keyframes enter-frame-in{from{opacity:.55;scale:1.03}to{opacity:1;scale:1}}
+@keyframes enter-drop{from{opacity:0;translate:0 -6cqw}to{opacity:1;translate:0 0}}
+@keyframes enter-rise{from{opacity:0;translate:0 6cqw}to{opacity:1;translate:0 0}}
+#screen.is-entering #outer-frame{animation:enter-frame-in 620ms cubic-bezier(.2,.7,.2,1) both}
+#screen.is-entering #title-banner,#screen.is-entering #icon-plate-person,#screen.is-entering #icon-plate-gear{animation:enter-drop 560ms cubic-bezier(.2,.7,.2,1) 60ms both}
+#screen.is-entering #map{animation:enter-drop 520ms cubic-bezier(.2,.7,.2,1) 140ms both}
+#screen.is-entering #content-bg,#screen.is-entering #scene-art,#screen.is-entering #story{animation:enter-rise 560ms cubic-bezier(.2,.7,.2,1) 200ms both}
+#screen.is-entering #bottom-unit,#screen.is-entering #send-button,#screen.is-entering #action-input{animation:enter-rise 560ms cubic-bezier(.2,.7,.2,1) 300ms both}
