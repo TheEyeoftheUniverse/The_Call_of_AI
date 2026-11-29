@@ -249,7 +249,7 @@
   // 眨眼音效：黏糊糊的湿声（主开发者 2026-11-28 定），比发光音效轻
   function playBlinkSfx() {
     if (!sfxAllowed()) return;
-    if (!S.blinkSfx) { S.blinkSfx = new Audio('assets/blink-sfx.m4a'); S.blinkSfx.preload = 'auto'; }
+    if (!S.blinkSfx) { S.blinkSfx = new Audio('assets/blink-sfx.m4a?v=20261129'); S.blinkSfx.preload = 'auto'; }
     try { S.blinkSfx.currentTime = 0; S.blinkSfx.volume = 0.55; const p = S.blinkSfx.play(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* 忽略 */ }
   }
   function fadeSfx() {
