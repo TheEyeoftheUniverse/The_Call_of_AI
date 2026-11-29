@@ -845,8 +845,9 @@ class TheCallOfAIPlugin:
                     "pursuit_activated": pursuit_activation,
                     "state_snapshot": state_snapshot,
                     "dice": unified_dice,
-                    # 体验额度：到上限这一轮由主持人收束成结尾，随后进入结局
-                    "final_round": bool(round_limit) and int(state.get("round_count") or 0) + 1 >= round_limit,
+                    # 体验额度：按真正调用模型的回合数计（纯移动不过模型、不扣次数）；
+                    # 到上限这一模型回合由主持人收束成结尾，随后进入结局
+                    "final_round": bool(round_limit) and int(state.get("model_turn_count") or 0) + 1 >= round_limit,
                 }
                 dice_outcome = {}
                 self._start_progress_step(session_id, "story", "统一AI 正在处理")
@@ -906,6 +907,11 @@ class TheCallOfAIPlugin:
                     # 内部原因只进日志（可能含接口地址等细节），给玩家的文案固定
                     logger.error(f"[The Call of AI] 统一AI两次均失败: {unified_error}")
                     raise RuntimeError("模型这一轮没有给出可用的结果，这一轮没有生效，请重试。")
+                # 试玩额度计数：统一AI 成功产出一轮才 +1（整轮失败抛错走不到这里）；
+                # 纯移动在 _precheck_action 已程序化返回，同样走不到这里，不扣次数。
+                _live_state = self.session_manager.get_session(session_id)
+                if isinstance(_live_state, dict):
+                    _live_state["model_turn_count"] = int(_live_state.get("model_turn_count") or 0) + 1
                 try:
                     _metric = (
                         self.unified_ai.pop_call_metric(unified_trace_id)

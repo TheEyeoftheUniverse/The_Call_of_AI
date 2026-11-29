@@ -132,6 +132,7 @@ class SessionManager:
             "module_data": module_data,
             "current_location": initial_location,
             "round_count": 0,
+            "model_turn_count": 0,
             "save_schema_version": SAVE_SCHEMA_VERSION,
             "player": self._build_default_player_state(module_data, custom_profile),
             "world_state": {
@@ -504,6 +505,7 @@ class SessionManager:
             return
 
         module_data = module_data or state.get("module_data") or {}
+        state.setdefault("model_turn_count", 0)
         world_state = state.setdefault("world_state", {})
         if not isinstance(world_state.get("ext"), dict):
             world_state["ext"] = {}
