@@ -800,14 +800,14 @@ class FrontendHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "not found"})
             return
 
-        # 缓存：图片/音视频/字体（assets/）浏览器与 CDN 缓存 1 天、过期后后台再校验；
+        # 缓存：图片/音视频/字体（assets/）浏览器与 CDN 缓存 10 分钟（换了素材 10 分钟内全网生效），之后带 ETag 后台再校验；
         # 页面与脚本每次用 ETag 校验（没改就 304，不重下）。本地开发设 TCOAI_STATIC_NOSTORE=1 关掉缓存。
         stat = os.stat(full)
         etag = f'W/"{int(stat.st_mtime)}-{stat.st_size}"'
         if STATIC_NOSTORE:
             cache_control = "no-store"
         elif rel.startswith("assets/"):
-            cache_control = "public, max-age=86400, stale-while-revalidate=604800"
+            cache_control = "public, max-age=600, stale-while-revalidate=86400"
         else:
             cache_control = "no-cache"
         if not STATIC_NOSTORE and etag in (self.headers.get("If-None-Match") or ""):
