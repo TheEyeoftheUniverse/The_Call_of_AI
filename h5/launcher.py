@@ -809,7 +809,8 @@ class FrontendHandler(BaseHTTPRequestHandler):
         elif rel.startswith("assets/"):
             cache_control = "public, max-age=600, stale-while-revalidate=86400"
         else:
-            cache_control = "no-cache"
+            # private：不让 CDN 改写成长缓存（Cloudflare 会把 no-cache 的脚本改成浏览器缓存 4 小时）
+            cache_control = "private, no-cache"
         if not STATIC_NOSTORE and etag in (self.headers.get("If-None-Match") or ""):
             self.send_response(304)
             self.send_header("ETag", etag)
