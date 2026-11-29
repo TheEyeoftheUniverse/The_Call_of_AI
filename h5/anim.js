@@ -17,7 +17,7 @@
   'use strict';
 
   const ASSET = {
-    waiting: 'assets/frame-waiting.mp4?v=20261129',
+    waiting: 'assets/frame-waiting.mp4?v=20261129b',
     blink: 'assets/frame-blink.mp4'
   };
   // 以下两行 shader 为已实测版本，逐字照用
