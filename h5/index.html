@@ -13,7 +13,6 @@
    素材就绪后整页淡入。盖子用主页原画（标题已烘焙在内），不是外加的加载图。 */
 #boot-cover{position:fixed;inset:0;z-index:9999;background:#100e0c;display:flex;align-items:center;justify-content:center;transition:opacity .7s ease}
 #boot-cover.done{opacity:0;pointer-events:none}
-#boot-cover.boot-instant{transition:none}
 #boot-cover .boot-stage{position:relative;width:min(100vw,56.25vh);width:min(100vw,56.25dvh);aspect-ratio:9/16;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(ellipse at 50% 45%,#2a1c10 0%,#120c07 55%,#080604 100%)}
 #boot-cover .boot-eye{width:132px;height:132px;background:url("assets/boot-eye.webp") center/contain no-repeat;animation:bootBreath 2.6s ease-in-out infinite,bootGlow 2.6s ease-in-out infinite}
 @keyframes bootGlow{0%,100%{filter:brightness(.8) drop-shadow(0 0 6px rgba(214,140,60,.25))}50%{filter:brightness(1.12) drop-shadow(0 0 22px rgba(241,180,90,.6))}}
@@ -61,36 +60,16 @@
 (function () {
   var cover = document.getElementById('boot-cover');
   if (!cover) return;
-  var bootText = cover.querySelector('.boot-text');
   var t0 = Date.now(), revealed = false;
-  // 复用同一个遮罩：主页揭盖后不删节点（见 2026-11-29 进游戏遮罩），只淡出成透明。
-  // 进游戏时 wiring.js 调 TcoaiBoot.show() 立刻恢复不透明，等游戏页素材就绪再 hide()。
-  function showCover(text) {
-    cover.classList.add('boot-instant');
-    cover.classList.remove('done');
-    cover.setAttribute('aria-hidden', 'false');
-    cover.style.transitionDuration = '';
-    if (bootText) bootText.textContent = text || '门缝里透出微光……';
-    void cover.offsetWidth;          // 先以不透明状态落一帧，再恢复过渡（下次 hide 才能淡出）
-    cover.classList.remove('boot-instant');
-  }
-  function hideCover(ms) {
-    var dur = ms || 700;
-    cover.style.transitionDuration = dur + 'ms';
-    cover.classList.add('done');
-    cover.setAttribute('aria-hidden', 'true');
-    setTimeout(function () { cover.style.transitionDuration = ''; }, dur + 50);
-  }
-  window.TcoaiBoot = { show: showCover, hide: hideCover };
   function reveal() {
     if (revealed) return;
     revealed = true;
     var wait = Math.max(0, 500 - (Date.now() - t0));
     setTimeout(function () {
-      hideCover(700);
+      cover.classList.add('done');
       window.dispatchEvent(new Event('tcoai:revealed'));
+      setTimeout(function () { cover.remove(); }, 800);
       setTimeout(warmRest, 300);
-      warmOverlaysIdle();
     }, wait);
   }
   function urlsIn(root) {
@@ -139,15 +118,6 @@
   function warmRest() {
     var i = 0;
     (function next() { if (i < rest.length) decodeOne(rest[i++]).then(next); })();
-  }
-  // 揭盖后空闲：让 pages.js 把设置弹窗 / 通用弹窗 / 个人信息页真实显示两帧（透明、不可点），
-  // 让 display:none 期间不会发生的布局、图片解码与图层光栅先做一遍，首次打开不再逐块冒出。
-  function warmOverlaysIdle() {
-    var run = function () {
-      try { if (window.__PAGES__ && window.__PAGES__.warmOverlays) window.__PAGES__.warmOverlays(); } catch (e) {}
-    };
-    if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 2400 });
-    else setTimeout(run, 1200);
   }
   var text = cover.querySelector('.boot-text');
   try {

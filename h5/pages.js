@@ -1261,55 +1261,6 @@
     settingsFrame.close();
   }
 
-  // -------------------------------------------------------------------------
-  // 预热弹窗 / 个人信息页（2026-11-29 进游戏入场优化）
-  //   display:none 的子树里，浏览器不会为背景图做布局与光栅；第一次真正打开时才开始
-  //   拉图、解码、建层，网络慢时会一块块冒出来。这里让它们以 opacity:0、不可点的
-  //   「热态」真实显示两帧：此时布局、图片解码和图层光栅都会完成，再撤掉用户看不到，
-  //   也不播任何动画、不碰 Sfx、不改 settingsState / 存档状态。
-  // -------------------------------------------------------------------------
-  let warmPromise = null;
-  function warmOverlays() {
-    if (warmPromise) return warmPromise;
-    warmPromise = new Promise((resolve) => {
-      settingsFrame.node.classList.add('is-warming');
-      settingsFrame.open();
-
-      // 通用弹窗（带两枚操作钮）：单独造一份临时实例，走与真实弹窗相同的构造路径
-      const dialog = createModalFrame({
-        className: 'pv-dialog',
-        title: '提示',
-        actions: [{ label: '取消' }, { label: '确认' }]
-      });
-      dialog.node.classList.add('is-warming');
-      const para = make('p');
-      para.textContent = '……';
-      dialog.body.append(para);
-      dialog.body.classList.add('pv-dialog-body', 'pv-scroll');
-      modalLayer.append(dialog.node);
-      dialog.open();
-
-      // 个人信息页：临时显示；顺带把 /state 的面板与物品图标也构建出来（未开局时是占位）
-      profileView.classList.add('is-warming');
-      profileView.setAttribute('aria-hidden', 'false');
-
-      const built = Promise.race([
-        refreshProfileState().catch(() => {}),
-        new Promise((r) => setTimeout(r, 1500))
-      ]);
-      built.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
-        settingsFrame.node.classList.remove('is-open', 'is-closing', 'is-warming');
-        settingsFrame.node.setAttribute('aria-hidden', 'true');
-        dialog.node.remove();
-        profileView.classList.remove('is-warming');
-        profileView.setAttribute('aria-hidden', 'true');
-        warmPromise = null;
-        resolve();
-      })));
-    });
-    return warmPromise;
-  }
-
   // 重新开始 → 通用弹窗二次确认壳；确认钮只关弹窗，不执行重置
   function openRestartConfirm() {
     openDialog({
@@ -2672,7 +2623,7 @@
   window.__PAGES__ = {
     setView, openSettings, closeSettings, openDialog, closeDialog, settingsState,
     refreshSaveState, openCharacterCard, refreshProfileState, buildOAuthRow, ensureCard, itemIconUrl,
-    openProfileEdit, warmOverlays
+    openProfileEdit
   };
   // 供结局弹窗等外部入口直接打开「自定义模型接口」设置（追加任务 A）
   window.tcoaiOpenCustomApi = () => { openSettings(); openSettingsPage('custom-api'); };

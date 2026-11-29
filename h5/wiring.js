@@ -52,68 +52,6 @@
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
 
-  function nextFrame() {
-    return new Promise((resolve) => requestAnimationFrame(() => resolve()));
-  }
-
-  const REDUCE_MOTION = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-  function prefersReducedMotion() {
-    return !!(REDUCE_MOTION && REDUCE_MOTION.matches);
-  }
-
-  // 图片「下载 + 解码」：进游戏入场门等这一批完成再揭盖
-  function decodeImage(url) {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.onload = () => { (img.decode ? img.decode() : Promise.resolve()).then(resolve, resolve); };
-      img.onerror = resolve;
-      img.src = url;
-    });
-  }
-
-  function absUrl(url) {
-    try { return new URL(url, location.href).href; } catch (err) { return url; }
-  }
-
-  // 游戏页静态 DOM 直接挂在 #screen 下；主页/个人信息/弹窗层另有自己的显隐与预热，排除掉。
-  function collectGameImageUrls() {
-    const screen = document.getElementById('screen');
-    const set = new Set();
-    if (!screen) return set;
-    const skip = { 'view-home': 1, 'view-profile': 1, 'pv-modal-layer': 1 };
-    const roots = Array.from(screen.children).filter((el) => !skip[el.id]);
-    const re = /url\(["']?([^"')]+)["']?\)/g;
-    roots.forEach((root) => {
-      [root].concat(Array.from(root.querySelectorAll('*'))).forEach((el) => {
-        const bg = getComputedStyle(el).backgroundImage || '';
-        let m;
-        while ((m = re.exec(bg))) set.add(absUrl(m[1]));
-        if (el.tagName === 'IMG' && el.src) set.add(absUrl(el.src));
-        if (el.tagName === 'VIDEO' && el.poster) set.add(absUrl(el.poster));
-      });
-    });
-    return set;
-  }
-
-  // 等游戏页背景图 / <img> / 当前地点场景插画 / 地图节点图标 / 正文字体全部就绪，再等两帧；
-  // 8 秒兜底：任何一张图坏掉都不把玩家关在遮罩后面。
-  async function waitForGameReady(payload, timeoutMs) {
-    const urls = collectGameImageUrls();
-    const current = payload && payload.map_data && payload.map_data.current_location;
-    if (current) urls.add(absUrl('assets/scenes/' + current + '.webp'));
-    const font = document.fonts && document.fonts.load
-      ? Promise.all([
-        document.fonts.load('500 16px "Noto Serif SC"', '调查员'),
-        document.fonts.load('900 16px "Noto Serif SC"', '调查员')
-      ]).catch(() => {})
-      : Promise.resolve();
-    const jobs = Array.from(urls).map(decodeImage);
-    await Promise.race([Promise.all(jobs.concat([font])), sleep(timeoutMs || 8000)]);
-    await nextFrame();
-    await nextFrame();
-  }
-
   // ── API 层 ───────────────────────────────────────────────────
   async function api(path, options) {
     const opt = Object.assign({ credentials: 'same-origin', cache: 'no-store' }, options || {});
@@ -405,15 +343,8 @@
   }
 
   // ── 进游戏页 ─────────────────────────────────────────────────
-  // 进游戏时先拉起开场同款遮罩（完全不透明落一帧），再切页渲染；
-  // 等游戏页素材全部下载解码 + 两帧后，遮罩淡出 500ms 并播入场动效。
-  async function enterGame(data) {
+  function enterGame(data) {
     const payload = isPlainObject(data) ? data : {};
-    const boot = window.TcoaiBoot;
-    const shownAt = Date.now();
-    if (boot && typeof boot.show === 'function') boot.show('正在推开门……');
-    if (boot) await nextFrame();          // 先让不透明遮罩落一帧，再让游戏页在它下面出现
-
     if (Array.isArray(payload.chat_messages)) renderMessages(payload.chat_messages);
     setView('game');
     applyState(payload);
@@ -423,22 +354,6 @@
     }
     // 契约：进入游戏页以 GET /state 为准（/start、/resume 的返回只作首屏预填）
     refreshState({ messages: true });
-
-    try { await waitForGameReady(payload, 8000); } catch (err) { /* 等图失败也要揭盖 */ }
-    // 从主页再进也至少盖 300ms，避免素材全在缓存时只闪一下
-    const remain = 300 - (Date.now() - shownAt);
-    if (remain > 0) await sleep(remain);
-
-    const screen = document.getElementById('screen');
-    if (boot && typeof boot.hide === 'function') {
-      if (screen) {
-        screen.classList.remove('is-entering');
-        void screen.offsetWidth;
-        if (!prefersReducedMotion()) screen.classList.add('is-entering');
-      }
-      boot.hide(500);
-      if (screen) setTimeout(() => screen.classList.remove('is-entering'), 1500);   // 播完移除，避免重播
-    }
   }
 
   // GET /state：地图 / 正文 / 个人信息 的唯一真相源
@@ -866,12 +781,6 @@
   const FLOOR_NAMES = { '-1': '地下', 0: '地面', 1: '一楼', 2: '二楼', 3: '三楼' };
   let mapNodes = {};
   let mapWorld = null;
-  let mapLayer = null;            // 当前地图内容层（每次渲染替换）
-  let mapPrev = null;             // 上一次渲染的 { floor, current }，FLIP 用
-  let lastMapSig = '';            // 上次渲染的布局签名：完全相同就跳过重建（避免同回合二次刷新打断动画）
-  let mapGhost = null;            // 消失节点 / 旧连线的临时克隆层
-  let mapAnimToken = 0;           // 每次渲染自增；旧的 rAF / 定时器看到不一致就停
-  let mapTimers = [];
 
   function floorName(floor) {
     return FLOOR_NAMES[floor] || (floor + '层');
@@ -1010,93 +919,6 @@
     return ICON_BY_MDI[room && room.icon] || '';
   }
 
-  // ── 地图移动动效（FLIP / 换层 / 描线）辅助 ────────────────────
-  // 取消上一次渲染还在跑的动画（连续快点击时直接跳最新布局）。
-  function cancelMapAnim() {
-    mapAnimToken += 1;
-    mapTimers.forEach((id) => clearTimeout(id));
-    mapTimers = [];
-    // 换层过渡时旧层可能还挂在 DOM 上等淡出；新一轮渲染直接把它清掉
-    if (mapWorld) mapWorld.querySelectorAll('.map-layer').forEach((layer) => { if (layer !== mapLayer) layer.remove(); });
-    if (mapGhost && mapGhost.parentNode) mapGhost.remove();
-    mapGhost = null;
-  }
-  function mapTimer(fn, ms) {
-    const token = mapAnimToken;
-    const id = setTimeout(() => { if (token === mapAnimToken) fn(); }, ms);
-    mapTimers.push(id);
-    return id;
-  }
-  // 读旧内容层里每个节点的当前落位（inline left/top，像素）
-  function collectOldGeometry() {
-    const geo = {};
-    if (!mapLayer) return geo;
-    mapLayer.querySelectorAll('[data-wiring-map="node"]').forEach((node) => {
-      const key = node.dataset.key;
-      const x = parseFloat(node.style.left), y = parseFloat(node.style.top);
-      if (key && isFinite(x) && isFinite(y)) geo[key] = { x: x, y: y, node: node };
-    });
-    return geo;
-  }
-  function ensureGhost() {
-    if (!mapGhost) {
-      mapGhost = document.createElement('div');
-      mapGhost.className = 'map-ghost';
-      mapWorld.append(mapGhost);
-    }
-    return mapGhost;
-  }
-  // 同 key 节点：从旧落位平移到新落位（用独立 translate 属性，450ms）
-  function animateNodeMove(node, dx, dy) {
-    node.style.translate = dx + 'px ' + dy + 'px';
-    node.classList.add('map-flip');
-    void node.offsetWidth;
-    requestAnimationFrame(() => { node.style.translate = '0px 0px'; });
-    mapTimer(() => { node.classList.remove('map-flip'); node.style.translate = ''; }, 480);
-  }
-  // 新节点：0.6 倍 + 透明，延迟 150ms 淡入 300ms（Web Animations，避免盖掉 danger/micro 自己的 CSS 动画）
-  function animateNodeIn(node) {
-    let target = parseFloat(getComputedStyle(node).opacity);
-    if (!isFinite(target)) target = 1;
-    try {
-      node.animate(
-        [{ opacity: 0, scale: 0.6 }, { opacity: target, scale: 1 }],
-        { duration: 300, delay: 150, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' }
-      );
-    } catch (err) { /* 不支持 scale 关键帧：直接出现 */ }
-  }
-  // 新连线描画：把终点从 a 拉到 b（400ms），虚线 4 4 外观不变，只是「画出来」
-  function drawRoutes(lines, delay, duration) {
-    if (!lines.length) return;
-    const token = mapAnimToken;
-    lines.forEach(({ el, a }) => { el.setAttribute('x2', a.x); el.setAttribute('y2', a.y); });
-    const start = performance.now() + delay;
-    const ease = (t) => 1 - Math.pow(1 - t, 3);
-    const tick = (now) => {
-      if (token !== mapAnimToken) return;
-      const t = duration <= 0 ? 1 : Math.max(0, Math.min(1, (now - start) / duration));
-      const e = ease(t);
-      lines.forEach(({ el, a, b }) => {
-        el.setAttribute('x2', a.x + (b.x - a.x) * e);
-        el.setAttribute('y2', a.y + (b.y - a.y) * e);
-      });
-      if (t < 1) requestAnimationFrame(tick);
-      else lines.forEach(({ el, b }) => { el.setAttribute('x2', b.x); el.setAttribute('y2', b.y); });
-    };
-    requestAnimationFrame(tick);
-  }
-  function makeRing(point, size) {
-    const ring = document.createElement('div');
-    ring.className = 'map-ring';
-    ring.setAttribute('aria-hidden', 'true');
-    const d = Math.round(size * 1.9);
-    Object.assign(ring.style, {
-      left: point.x + 'px', top: point.y + 'px', width: d + 'px', height: d + 'px',
-      backgroundImage: 'url("assets/selection-ring.webp")', mixBlendMode: 'screen'
-    });
-    return ring;
-  }
-
   function renderMap(mapData) {
     const host = document.getElementById('map-inner');
     if (!host || !isPlainObject(mapData) || !isPlainObject(mapData.locations)) return false;
@@ -1108,6 +930,8 @@
 
     hideSampleMap();
     ensureMapWorld(host);
+    mapWorld.replaceChildren();
+    mapNodes = {};
 
     const floor = floorOf(locations[current]);
     // 子节点（micro_scenes，如「门缝」「以刀自尽」）不参与房间排版，挂在父地点旁边单独画
@@ -1146,55 +970,12 @@
       });
     });
 
-    // ── 布局签名：数据没变就不重建（同一回合 applyState 之后 refreshState 会再渲染一次，
-    //    不能让这次空渲染把刚起跑的移动动画掐断）。签名含位置/当前地点/危险与 NPC 标注/可达性/楼梯。
-    const microKeys = Object.keys(locations).filter(isMicro);
-    const sig = [
-      floor, current, Math.round(width), Math.round(height),
-      keys.map((key) => {
-        const p = points[key]; const room = locations[key] || {};
-        const dg = (mapData.danger_locations || []).indexOf(key) >= 0 ? 1 : 0;
-        const np = (mapData.npc_locations || []).indexOf(key) >= 0 ? 1 : 0;
-        return [key, Math.round(p.x), Math.round(p.y), room.visited ? 1 : 0, dg, np, reach.has(key) ? 1 : 0].join(',');
-      }).join(';'),
-      stairs.map((st) => [st.key, st.from, Math.round(st.point.x), Math.round(st.point.y), st.locked ? 1 : 0, st.down ? 1 : 0].join(',')).join(';'),
-      edges.map((e) => [e && e.from, e && e.to, e && e.locked ? 1 : 0].join(',')).join(';'),
-      microKeys.map((key) => {
-        const room = locations[key] || {};
-        return [key, room.parent_location || '', room.visited ? 1 : 0, reach.has(key) ? 1 : 0].join(',');
-      }).join(';'),
-      [...reach].sort().join(',')
-    ].join('|');
-    if (mapLayer && sig === lastMapSig) {
-      const plateSkip = document.getElementById('map-nameplate');
-      if (plateSkip) plateSkip.textContent = '地图·' + floorName(floor);
-      return true;
-    }
-    lastMapSig = sig;
-
-    // ── 动效准备：先记旧布局，再决定这次是「移动 / 新增 / 换层 / 首帧」 ──
-    cancelMapAnim();
-    const oldGeo = collectOldGeometry();
-    const oldLayer = mapLayer;
-    const oldFloor = mapPrev ? mapPrev.floor : null;
-    const oldCurrent = mapPrev ? mapPrev.current : null;
-    const firstRender = !mapPrev;
-    const floorChanged = !firstRender && oldFloor !== floor;
-    const reduced = prefersReducedMotion();
-
-    // 内容层：每次渲染都新建一层，节点/连线/光环都在里面；旧层按需淡出或直接移除
-    const layer = document.createElement('div');
-    layer.className = 'map-layer';
-    const newNodeByKey = {};
-    mapNodes = {};
-
     // 1) 路线（本层 + 通往楼梯标记）
     const routes = document.createElementNS(NS, 'svg');
     routes.setAttribute('data-wiring-map', 'routes');
     routes.classList.add('component', 'routes');
     routes.setAttribute('viewBox', `0 0 ${width} ${height}`);
     Object.assign(routes.style, { left: 0, top: 0, width: width + 'px', height: height + 'px' });
-    const newLines = [];
     const line = (a, b, locked) => {
       const el = document.createElementNS(NS, 'line');
       Object.entries({
@@ -1203,15 +984,14 @@
       }).forEach(([k, v]) => el.setAttribute(k, v));
       if (locked) el.classList.add('locked');
       routes.append(el);
-      newLines.push({ el: el, a: a, b: b });
     };
     edges.forEach((edge) => {
       if (edge && points[edge.from] && points[edge.to]) line(points[edge.from], points[edge.to], edge.locked);
     });
     stairs.forEach((st) => line(points[st.from], st.point, st.locked));
-    layer.append(routes);
+    mapWorld.append(routes);
 
-    // 2) 节点
+    // 3) 节点
     keys.forEach((key) => {
       const room = locations[key] || {};
       const isCurrent = key === current;
@@ -1228,8 +1008,7 @@
       });
       node.setAttribute('aria-current', isCurrent ? 'location' : 'false');
       mapNodes[key] = node;
-      newNodeByKey[key] = node;
-      layer.append(node);
+      mapWorld.append(node);
     });
     stairs.forEach((st) => {
       const room = locations[st.key] || {};
@@ -1237,13 +1016,12 @@
       const node = makeNode(st.key, (st.down ? '↓' : '↑') + name, st.point, Math.round(nodeSize * 0.8), {
         reachable: reach.has(st.key), ariaLabel: (st.down ? '下楼：' : '上楼：') + name, extraClass: 'is-stairs'
       });
-      newNodeByKey[st.key] = node;
-      layer.append(node);
+      mapWorld.append(node);
     });
 
-    // 3) 子节点：挂在父地点右上方的小菱形节点，用细线连回父节点；点击进入（不调用模型，由引擎硬规则处理，
+    // 4) 子节点：挂在父地点右上方的小菱形节点，用细线连回父节点；点击进入（不调用模型，由引擎硬规则处理，
     //    多数是通往结局的危险选择，首次进入会先给警告）
-    Object.keys(locations).filter(isMicro).forEach((key) => {
+    Object.keys(locations).filter(isMicro).forEach((key, i) => {
       const room = locations[key];
       const parent = points[room.parent_location];
       if (!parent) return;
@@ -1257,99 +1035,12 @@
       const node = makeNode(key, name, pick, size, {
         reachable: reach.has(key), ariaLabel: '子节点：' + name, extraClass: 'is-micro', icon: 'eye'
       });
-      newNodeByKey[key] = node;
-      layer.append(node);
+      mapWorld.append(node);
     });
 
-    // 4) 当前地点光环：放在节点下面（z-index 2），跟随当前节点
-    const ring = makeRing(points[current], nodeSize);
-    layer.append(ring);
-
-    // 提交：接上新层
-    mapWorld.append(layer);
-    mapLayer = layer;
-
-    // ── 计算这次要不要动，以及怎么动 ──
-    const newKeys = keys.filter((key) => !oldGeo[key]);
-    const goneKeys = Object.keys(oldGeo).filter((key) => !newNodeByKey[key]);
-    const moved = keys.some((key) => oldGeo[key] &&
-      (Math.abs(oldGeo[key].x - points[key].x) > 0.5 || Math.abs(oldGeo[key].y - points[key].y) > 0.5));
-    const currentChanged = !firstRender && oldCurrent !== current;
-    const shouldAnimate = !reduced && !firstRender && !floorChanged &&
-      (moved || newKeys.length > 0 || goneKeys.length > 0 || currentChanged);
-
-    if (floorChanged && oldLayer) {
-      if (reduced) {
-        oldLayer.remove();
-      } else {
-        // 换楼层：整层淡出 + 微横移，新层淡入；不逐个飞
-        oldLayer.classList.add('map-floor-out');
-        layer.classList.add('map-floor-in');
-        mapTimer(() => { if (oldLayer.parentNode) oldLayer.remove(); }, 240);
-        mapTimer(() => layer.classList.remove('map-floor-in'), 380);
-      }
-    } else {
-      if (oldLayer) {
-        if (shouldAnimate) {
-          // 旧虚线先淡出（克隆一份到临时的 ghost 层，旧层本体随即移除）
-          const oldRoutes = oldLayer.querySelector('svg.routes');
-          if (oldRoutes) {
-            const clone = oldRoutes.cloneNode(true);
-            clone.classList.add('map-routes-out');
-            ensureGhost().append(clone);
-          }
-          // 消失的节点：克隆到 ghost 层原位淡出缩小，随后移除
-          goneKeys.forEach((key) => {
-            const old = oldGeo[key];
-            if (!old || !old.node) return;
-            const clone = old.node.cloneNode(true);
-            clone.disabled = true;
-            clone.classList.add('map-node-gone');
-            ensureGhost().append(clone);
-          });
-          if (mapGhost) mapTimer(() => { if (mapGhost) { mapGhost.remove(); mapGhost = null; } }, 420);
-        }
-        oldLayer.remove();
-      }
-
-      if (shouldAnimate) {
-        // 同 key 节点平移；新节点淡入缩小
-        Object.keys(newNodeByKey).forEach((key) => {
-          const node = newNodeByKey[key];
-          const old = oldGeo[key];
-          if (!old) { animateNodeIn(node); return; }
-          const dx = old.x - points[key].x;
-          const dy = old.y - points[key].y;
-          if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
-          animateNodeMove(node, dx, dy);
-        });
-        // 新连线描画（节点移动中开始，400ms）
-        drawRoutes(newLines, 120, 400);
-      }
-    }
-
-    // 光环跟随：从旧当前节点位置平滑移到新当前节点
-    if (shouldAnimate) {
-      const fromKey = (oldCurrent && oldGeo[oldCurrent]) ? oldCurrent : current;
-      const from = oldGeo[fromKey];
-      if (from) {
-        ring.style.left = from.x + 'px';
-        ring.style.top = from.y + 'px';
-        ring.classList.add('is-following');
-        void ring.offsetWidth;
-        requestAnimationFrame(() => {
-          ring.style.left = points[current].x + 'px';
-          ring.style.top = points[current].y + 'px';
-        });
-        mapTimer(() => ring.classList.remove('is-following'), 520);
-      }
-    }
-
-    // 5) 楼层名：并进左侧「地图」铭牌（右上角会被外框藤蔓挡住）
+    // 3) 楼层名：并进左侧「地图」铭牌（右上角会被外框藤蔓挡住）
     const plate = document.getElementById('map-nameplate');
     if (plate) plate.textContent = '地图·' + floorName(floor);
-
-    mapPrev = { floor: floor, current: current };
     return true;
   }
   // ── 个人信息页：game_state → 现有文本槽 ──────────────────────
