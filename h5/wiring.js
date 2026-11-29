@@ -992,6 +992,7 @@
     return ICON_BY_MDI[room && room.icon] || '';
   }
 
+  let lastMapSig = '';
   function renderMap(mapData) {
     const host = document.getElementById('map-inner');
     if (!host || !isPlainObject(mapData) || !isPlainObject(mapData.locations)) return false;
@@ -1001,12 +1002,23 @@
     const width = host.clientWidth, height = host.clientHeight;
     if (!width || !height) return false;
 
+    // 同一份地图数据、同样大小时不重画（回合结果落地后 /state 刷新会再给一次同样的数据，重画会打断移动动效）
+    const sig = JSON.stringify([current, locations, mapData.edges, mapData.reachable, mapData.danger_locations, width, height, endingReached()]);
+    if (sig === lastMapSig && mapWorld && mapWorld.isConnected) return true;
+    lastMapSig = sig;
     hideSampleMap();
     ensureMapWorld(host);
+    // 动效用：记下旧节点位置（同一楼层内移动时，同名节点从旧位置滑到新位置）
+    const oldPos = {};
+    mapWorld.querySelectorAll('.node[data-key]').forEach((n) => {
+      oldPos[(n.classList.contains('is-stairs') ? 'stairs:' : '') + n.dataset.key] = { x: parseFloat(n.style.left) || 0, y: parseFloat(n.style.top) || 0 };
+    });
+    const oldFloor = mapWorld.dataset.floor;
     mapWorld.replaceChildren();
     mapNodes = {};
 
     const floor = floorOf(locations[current]);
+    mapWorld.dataset.floor = String(floor);
     // 子节点（micro_scenes，如「门缝」「以刀自尽」）不参与房间排版，挂在父地点旁边单独画
     const isMicro = (key) => !!(locations[key] && locations[key].is_micro_scene);
     const keys = Object.keys(locations).filter((key) => !isMicro(key) && floorOf(locations[key]) === floor);
@@ -1114,7 +1126,40 @@
     // 3) 楼层名：并进左侧「地图」铭牌（右上角会被外框藤蔓挡住）
     const plate = document.getElementById('map-nameplate');
     if (plate) plate.textContent = '地图·' + floorName(floor);
+    animateMap(oldPos, oldFloor !== undefined && oldFloor !== String(floor), oldFloor === undefined);
     return true;
+  }
+
+  // 地图移动动效：同层——同名节点从旧位置平滑滑到新位置，新节点放大淡入，路线淡入；
+  // 换层——整层淡入并轻微横移。只用独立的 translate / scale / opacity，不碰节点定位用的 transform。
+  function animateMap(oldPos, floorChanged, firstRender) {
+    if (firstRender || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (floorChanged) {
+      // 只动节点和路线，地图底纹不动（整层一起淡会露出底下的空白）
+      const items = Array.from(mapWorld.children);
+      items.forEach((c) => c.classList.add('map-floor-in'));
+      setTimeout(() => items.forEach((c) => c.classList.remove('map-floor-in')), 450);
+      return;
+    }
+    const moved = [];
+    mapWorld.querySelectorAll('.node[data-key]').forEach((n) => {
+      const was = oldPos[(n.classList.contains('is-stairs') ? 'stairs:' : '') + n.dataset.key];
+      if (!was) { n.classList.add('map-node-in'); return; }
+      const dx = was.x - (parseFloat(n.style.left) || 0);
+      const dy = was.y - (parseFloat(n.style.top) || 0);
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+      n.style.translate = dx + 'px ' + dy + 'px';
+      moved.push(n);
+    });
+    const routes = mapWorld.querySelector('svg.routes');
+    if (routes && (moved.length || mapWorld.querySelector('.map-node-in'))) routes.classList.add('map-routes-in');
+    if (!moved.length) return;
+    void mapWorld.offsetWidth;
+    moved.forEach((n) => {
+      n.style.transition = 'translate 450ms cubic-bezier(.2,.7,.2,1), transform .15s ease, filter .15s ease';
+      n.style.translate = '0px 0px';
+    });
+    setTimeout(() => moved.forEach((n) => { n.style.transition = ''; n.style.translate = ''; }), 520);
   }
   // ── 个人信息页：game_state → 现有文本槽 ──────────────────────
   // 字段映射（照真实 state-sample.json）：

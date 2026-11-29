@@ -265,3 +265,15 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 #screen.is-entering #map{animation:enter-drop 520ms cubic-bezier(.2,.7,.2,1) 140ms both}
 #screen.is-entering #content-bg,#screen.is-entering #scene-art,#screen.is-entering #story{animation:enter-rise 560ms cubic-bezier(.2,.7,.2,1) 200ms both}
 #screen.is-entering #bottom-unit,#screen.is-entering #send-button,#screen.is-entering #action-input{animation:enter-rise 560ms cubic-bezier(.2,.7,.2,1) 300ms both}
+
+/* 地图移动动效（wiring.js animateMap） */
+@keyframes map-node-in{from{opacity:0;scale:.6}to{opacity:1;scale:1}}
+#map-inner .node.map-node-in{animation:map-node-in 320ms cubic-bezier(.2,.7,.2,1) 150ms both}
+#map-inner .node.is-unknown.map-node-in{animation-name:map-node-in-dim}
+#map-inner .node.is-unknown.map-floor-in{animation-name:map-floor-in-dim}
+@keyframes map-floor-in-dim{from{opacity:0;translate:3cqw 0}to{opacity:.6;translate:0 0}}
+@keyframes map-node-in-dim{from{opacity:0;scale:.6}to{opacity:.6;scale:1}}
+@keyframes map-routes-in{from{opacity:0}to{opacity:1}}
+#map-inner svg.routes.map-routes-in{animation:map-routes-in 380ms ease both}
+@keyframes map-floor-in{from{opacity:0;translate:3cqw 0}to{opacity:1;translate:0 0}}
+#map-inner .map-world > .map-floor-in{animation:map-floor-in 380ms cubic-bezier(.2,.7,.2,1) both}
