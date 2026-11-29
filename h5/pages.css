@@ -950,3 +950,95 @@
 /* 每个弹窗自成一层：后打开的弹窗（如「重新开始」确认）整体盖在先打开的设置页之上，
    两边的内部图层不再按各自的 z-index 互相穿插 */
 .pv-modal { isolation: isolate; }
+
+/* ================= 2026-11-29 预热 / 进游戏入场 / 地图移动动效 ================= */
+
+/* 预热态（pages.js warmOverlays）：真实显示、透明、不可点。让 display:none 时不发生的
+   布局、图片解码与图层光栅先做一遍；两帧后由 JS 撤掉，用户全程看不到。 */
+.pv-modal.is-warming {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  animation: none !important;
+}
+.pv-modal.is-warming * { animation: none !important; }
+#view-profile.is-warming {
+  display: block !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+#view-profile.is-warming * { animation: none !important; }
+
+/* 进游戏页入场（wiring.js 在遮罩淡出时挂 #screen.is-entering，1.5 秒后移除；
+   只用 opacity / translate / scale 独立属性，不碰各组件定位用的 transform）。
+   错开 60–280ms，最长 620ms 动画 + 280ms 延迟，总时长 < 1.2s。 */
+@keyframes enter-frame-in { from { opacity: .55; scale: 1.03; } to { opacity: 1; scale: 1; } }
+@keyframes enter-drop { from { opacity: 0; translate: 0 -6cqw; } to { opacity: 1; translate: 0 0; } }
+@keyframes enter-rise-up { from { opacity: 0; translate: 0 3cqw; } to { opacity: 1; translate: 0 0; } }
+@keyframes enter-rise { from { opacity: 0; translate: 0 6cqw; } to { opacity: 1; translate: 0 0; } }
+@keyframes enter-rise-late { from { opacity: 0; translate: 0 9cqw; } to { opacity: 1; translate: 0 0; } }
+#screen.is-entering #outer-frame { animation: enter-frame-in 620ms cubic-bezier(.2,.7,.2,1) both; }
+#screen.is-entering #title-banner,
+#screen.is-entering #icon-plate-person,
+#screen.is-entering #icon-plate-gear { animation: enter-drop 560ms cubic-bezier(.2,.7,.2,1) 60ms both; }
+#screen.is-entering #map { animation: enter-rise-up 520ms cubic-bezier(.2,.7,.2,1) 140ms both; }
+#screen.is-entering #content-bg,
+#screen.is-entering #scene-art,
+#screen.is-entering #story { animation: enter-rise 560ms cubic-bezier(.2,.7,.2,1) 190ms both; }
+#screen.is-entering #bottom-unit,
+#screen.is-entering #send-button,
+#screen.is-entering #action-input { animation: enter-rise-late 560ms cubic-bezier(.2,.7,.2,1) 280ms both; }
+
+/* 地图内容层：每次渲染替换这一层，节点/连线/光环都在里面（背景纹理留在 .map-world） */
+.map-layer { position: absolute; inset: 0; }
+.map-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+/* 当前地点光环：跟当前节点移动，只过渡 left/top，不覆盖节点定位的 transform */
+.map-ring {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  background: center / contain no-repeat;
+  transform: translate(-50%, -50%);
+}
+.map-ring.is-following { transition: left 450ms cubic-bezier(.2,.7,.2,1), top 450ms cubic-bezier(.2,.7,.2,1); }
+/* 同 key 节点平移 450ms（用独立 translate 属性，不碰定位用的 transform；提高特异性压过
+   「#map-inner .node」里 transform/filter 的 transition，同时保留它原来的手感过渡） */
+#map-inner .node.map-flip {
+  transition: translate 450ms cubic-bezier(.2,.7,.2,1), transform .15s ease, filter .15s ease;
+}
+/* 消失节点：原位淡出缩小 200ms */
+@keyframes map-node-out {
+  from { opacity: 1; scale: 1; }
+  to   { opacity: 0; scale: .82; }
+}
+.map-node-gone { animation: map-node-out 200ms ease-in both; }
+/* 旧虚线先淡出 */
+@keyframes map-routes-out { from { opacity: 1; } to { opacity: 0; } }
+.map-routes-out { animation: map-routes-out 160ms ease-in both; }
+/* 换楼层：整体淡出 + 微横移，新层淡入，不逐个飞 */
+@keyframes map-floor-out { from { opacity: 1; translate: 0 0; } to { opacity: 0; translate: -2.5cqw 0; } }
+.map-floor-out { animation: map-floor-out 220ms ease-in both; }
+@keyframes map-floor-in { from { opacity: 0; translate: 2.5cqw 0; } to { opacity: 1; translate: 0 0; } }
+.map-floor-in { animation: map-floor-in 320ms cubic-bezier(.2,.7,.2,1) both; }
+@media (prefers-reduced-motion: reduce) {
+  #map-inner .node.map-flip, .map-ring.is-following { transition: none; }
+  .map-node-gone, .map-routes-out, .map-floor-out, .map-floor-in { animation: none; }
+  #screen.is-entering #outer-frame,
+  #screen.is-entering #title-banner,
+  #screen.is-entering #icon-plate-person,
+  #screen.is-entering #icon-plate-gear,
+  #screen.is-entering #map,
+  #screen.is-entering #content-bg,
+  #screen.is-entering #scene-art,
+  #screen.is-entering #story,
+  #screen.is-entering #bottom-unit,
+  #screen.is-entering #send-button,
+  #screen.is-entering #action-input { animation: none; }
+}
+/* 换楼层淡入淡出期间：整层是透明度动画的独立合成组，光环的 screen 混合会对着透明底变成黑方块；
+   这段时间先藏起光环，层动画结束后自然恢复 */
+.map-floor-out .map-ring, .map-floor-in .map-ring { visibility: hidden; }
