@@ -109,48 +109,95 @@
     return out;
   }
   function abs(u) { try { return new URL(u, location.href).href; } catch (e) { return u; } }
-  // 揭盖前把要用到的都准备好：主页、游戏页、弹窗与设置、个人信息页、全部场景插画、两种字重、
-  // 发光眼 / 眨眼动画视频（整段下载进缓存）。进度条显示百分比；只有音乐与音效在揭盖后由播放器自己加载。
-  // 45 秒兜底，网络再差也不会把人一直关在外面。
-  var must = new Set();
-  urlsIn(document.getElementById('screen')).forEach(function (u) { must.add(abs(u)); });
-  specUrls('spec-settings-data').concat(specUrls('spec-profile-data')).forEach(function (u) { must.add(abs(u)); });
-  try { window.Horror.allSceneUrls().forEach(function (u) { must.add(abs(u)); }); } catch (e) {}
-  var media = ['assets/frame-waiting.mp4?v=20261129b', 'assets/frame-blink.mp4', 'assets/blink-sfx.m4a?v=20261129'];
+  // 两段加载：
+  //   开场：只等主页能用到的（主页、设置弹窗、两种字重），最多 20 秒。
+  //   揭盖后后台：先个人信息页（主页「角色卡」会用到），再把游戏要用的提前下好。
+  //   进游戏（wiring.js 调 TcoaiPreload.game）：在金眼遮罩下把游戏要用的全部准备好再揭开——
+  //   游戏页图、全部场景插画、发光眼 / 眨眼动画（整段下载成本地 blob）。后台已下完的这里瞬间完成。
   window.TcoaiMedia = {};   // 相对路径 → 已整段下载好的 blob 地址（anim.js 优先用它，播放时不再走网络）
-  var rest = [];
+  var MEDIA = ['assets/frame-waiting.mp4?v=20261129b', 'assets/frame-blink.mp4', 'assets/blink-sfx.m4a?v=20261129'];
+  function fetchMedia(u) {
+    if (window.TcoaiMedia[u]) return Promise.resolve();
+    return fetch(u).then(function (r) { return r.ok ? r.blob() : null; })
+      .then(function (b) {
+        if (!b || window.TcoaiMedia[u]) return;
+        window.TcoaiMedia[u] = URL.createObjectURL(b);
+        window.dispatchEvent(new CustomEvent('tcoai:media', { detail: u }));
+      })
+      .catch(function () {});
+  }
+  var loaded = {};
+  function loadOne(u) {
+    if (!loaded[u]) loaded[u] = (MEDIA.indexOf(u) >= 0 ? fetchMedia(u) : decodeOne(u));
+    return loaded[u];
+  }
+  // 按并发 4 依次加载一组资源，每完成一个回调一次进度
+  function loadAll(urls, onProgress) {
+    var list = urls.slice(), done = 0, total = list.length;
+    if (!total) { if (onProgress) onProgress(1); return Promise.resolve(); }
+    return new Promise(function (resolve) {
+      var i = 0, running = 0;
+      function pump() {
+        while (running < 4 && i < list.length) {
+          running += 1;
+          loadOne(list[i++]).then(function () {
+            running -= 1; done += 1;
+            if (onProgress) onProgress(done / total);
+            if (done >= total) resolve(); else pump();
+          });
+        }
+      }
+      pump();
+    });
+  }
+  function homeUrls() {
+    var set = new Set();
+    urlsIn(document.getElementById('view-home')).forEach(function (u) { set.add(abs(u)); });
+    specUrls('spec-settings-data').forEach(function (u) { set.add(abs(u)); });
+    return Array.from(set);
+  }
+  function profileUrls() {
+    var set = new Set();
+    urlsIn(document.getElementById('view-profile')).forEach(function (u) { set.add(abs(u)); });
+    specUrls('spec-profile-data').forEach(function (u) { set.add(abs(u)); });
+    return Array.from(set);
+  }
+  var MAP_ICONS = ["bed.webp", "bookshelf.webp", "corridor.webp", "door.webp", "eye.webp", "flag.webp", "pit.webp", "pot.webp", "ritual.webp", "stairs_down.webp", "stairs_up.webp", "telephone.webp"];
+  function gameUrls() {
+    var set = new Set();
+    var screen = document.getElementById('screen');
+    var skip = { 'view-home': 1, 'view-profile': 1, 'pv-modal-layer': 1, 'enter-veil': 1 };
+    Array.prototype.forEach.call(screen ? screen.children : [], function (el) {
+      if (!skip[el.id]) urlsIn(el).forEach(function (u) { set.add(abs(u)); });
+    });
+    try { window.Horror.allSceneUrls().forEach(function (u) { set.add(abs(u)); }); } catch (e) {}
+    MAP_ICONS.forEach(function (n) { set.add(abs('assets/mapicons/' + n)); });   // 地图节点图标（开局后才画出来，DOM 里查不到）
+    return MEDIA.concat(Array.from(set));
+  }
+  window.TcoaiPreload = {
+    // 进游戏时调用；onProgress(0–1)。后台已经在下的会复用同一份，不重复下载。
+    game: function (onProgress) {
+      var p = loadAll(gameUrls(), onProgress);
+      return p;
+    }
+  };
   function warmRest() {
-    // 3 路并行预热，游戏页的图排在最前（rest 里先放的就是它们）
-    var i = 0;
-    function next() { if (i < rest.length) decodeOne(rest[i++]).then(next); }
-    next(); next(); next();
+    loadAll(profileUrls()).then(function () { loadAll(gameUrls()); });
   }
   var text = cover.querySelector('.boot-text');
   try {
     var font = document.fonts && document.fonts.load
       ? Promise.all([document.fonts.load('500 16px "Noto Serif SC"', '调查员'), document.fonts.load('900 16px "Noto Serif SC"', '调查员')])
       : Promise.resolve();
-    var list = Array.from(must), done = 0, total = list.length + 1;
-    var tick = function () {
-      done += 1;
-      if (text) text.textContent = '门缝里透出微光…… ' + Math.min(100, Math.round(done / total * 100)) + '%';
+    var urls = homeUrls(), fontDone = false, frac = 0;
+    var show = function () {
+      var pct = Math.round((frac * urls.length + (fontDone ? 1 : 0)) / (urls.length + 1) * 100);
+      if (text) text.textContent = '门缝里透出微光…… ' + Math.min(100, pct) + '%';
     };
-    total += media.length;
-    var fetchAll = function (u) {
-      return fetch(u).then(function (r) { return r.ok ? r.blob() : null; })
-        .then(function (b) {
-          if (!b) return;
-          window.TcoaiMedia[u] = URL.createObjectURL(b);
-          window.dispatchEvent(new CustomEvent('tcoai:media', { detail: u }));
-        })
-        .catch(function () {});
-    };
-    var jobs = list.map(function (u) { return decodeOne(u).then(tick); })
-      .concat(media.map(function (u) { return fetchAll(u).then(tick); }))
-      .concat([font.then(tick, tick)]);
-    Promise.race([Promise.allSettled(jobs), new Promise(function (r) { setTimeout(r, 45000); })]).then(reveal);
+    var jobs = [loadAll(urls, function (f) { frac = f; show(); }), font.then(function () { fontDone = true; show(); }, function () { fontDone = true; })];
+    Promise.race([Promise.all(jobs), new Promise(function (r) { setTimeout(r, 20000); })]).then(reveal);
   } catch (e) { reveal(); }
-  setTimeout(reveal, 46000);
+  setTimeout(reveal, 21000);
 })();
 </script>
 </body>

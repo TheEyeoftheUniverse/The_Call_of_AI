@@ -396,9 +396,14 @@
     if (!veil) return;
     const started = Date.now();
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const jobs = gameImageUrls().map(decodeUrl);
-    await Promise.race([Promise.all(jobs), sleep(6000)]);
+    // 在遮罩下把游戏要用的全部准备好（见 index.html TcoaiPreload）；后台已下完的会瞬间完成
+    const label = veil.querySelector('.enter-veil-text');
+    const preload = window.TcoaiPreload && window.TcoaiPreload.game
+      ? window.TcoaiPreload.game((f) => { if (label) label.textContent = '推开那扇门…… ' + Math.round(f * 100) + '%'; })
+      : Promise.all(gameImageUrls().map(decodeUrl));
+    await Promise.race([preload, sleep(45000)]);
     await sleep(Math.max(0, 350 - (Date.now() - started)));
+    if (label) label.textContent = '推开那扇门……';
     const screen = document.getElementById('screen');
     if (screen && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       screen.classList.remove('is-entering');
