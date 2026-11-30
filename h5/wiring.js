@@ -1098,8 +1098,13 @@
     stairs.forEach((st) => {
       const room = locations[st.key] || {};
       const name = room.visited ? String(room.display_name || st.key) : '?';
+      // 楼梯标记同样要标危险/有人：管家在另一层时，玩家只能从这里看到他（与本层节点同规则）
+      const danger = (mapData.danger_locations || []).indexOf(st.key) >= 0;
+      const npc = (mapData.npc_locations || []).indexOf(st.key) >= 0;
       const node = makeNode(st.key, (st.down ? '↓' : '↑') + name, st.point, Math.round(nodeSize * 0.8), {
-        reachable: reach.has(st.key), ariaLabel: (st.down ? '下楼：' : '上楼：') + name, extraClass: 'is-stairs'
+        reachable: reach.has(st.key),
+        ariaLabel: (st.down ? '下楼：' : '上楼：') + name + (danger ? '（危险）' : npc ? '（有人）' : ''),
+        extraClass: ['is-stairs', danger ? 'is-danger' : '', !danger && npc ? 'is-npc' : ''].join(' ').trim()
       });
       mapWorld.append(node);
     });

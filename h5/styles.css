@@ -28,12 +28,12 @@ body{align-items:center;justify-content:center}
 #screen .prose, #screen .pv-dialog-body, #screen .pv-large-inner { cursor: text; }
 /* 地图：按楼层铺满可见区（wiring.js renderMap） */
 #map-inner .map-world{inset:0;width:100%;height:100%;background-size:cover;background-repeat:no-repeat;transform:none}
-#map-inner .node{font-size:2.05cqw;line-height:1.05;text-align:center;word-break:keep-all;padding:0 .15em;transition:transform .15s ease,filter .15s ease}
+#map-inner .node{font-size:2.6cqw;line-height:1.05;text-align:center;word-break:keep-all;padding:0 .15em;transition:transform .15s ease,filter .15s ease}
 
 #map-inner .node.is-current{color:#fff3d2;font-weight:bold;border-radius:50%;filter:drop-shadow(0 0 4px #f4ca69) drop-shadow(0 0 10px #dba63b)}
-#map-inner .node.is-long{font-size:1.7cqw}
+#map-inner .node.is-long{font-size:2.15cqw}
 #map-inner .node.is-unknown{opacity:.6}
-#map-inner .node.is-stairs{font-size:1.75cqw;color:#f0d9a6}
+#map-inner .node.is-stairs{font-size:2.3cqw;color:#f0d9a6}
 #map-inner .routes line.locked{stroke:#8b5745;stroke-dasharray:2 5}
 .map-floor-badge{position:absolute;left:8%;top:62%;z-index:4;pointer-events:none;font-size:2.3cqw;letter-spacing:.25em;color:#ead3a0;text-shadow:0 1px 2px #000,0 0 6px #000}
 /* 游戏页按钮反馈（用独立的 scale 属性，不覆盖组件定位用的 transform） */
@@ -131,7 +131,7 @@ body{font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',seri
 #story-copy.prose p.player{font-family:'Noto Serif SC',serif;font-size:3.7cqw;color:#f3d79b;font-weight:700;margin-left:16%}
 .pv-module-desc{font-family:'Noto Serif SC',serif !important}
 /* 子节点（micro_scenes）：暗红小菱形，危险的岔路 */
-#map-inner .node.is-micro{background-image:none !important;border-radius:28%;line-height:1.05;padding:.2em;background:radial-gradient(circle,#3a0e0a 0%,#1a0605 70%);border:.25cqw solid #b0483a;box-shadow:0 0 1cqw rgba(176,72,58,.6);font-size:1.6cqw;color:#f0c8b8;animation:fx-micro 2.6s ease-in-out infinite}
+#map-inner .node.is-micro{background-image:none !important;border-radius:28%;line-height:1.05;padding:.2em;background:radial-gradient(circle,#3a0e0a 0%,#1a0605 70%);border:.25cqw solid #b0483a;box-shadow:0 0 1cqw rgba(176,72,58,.6);font-size:2.6cqw;color:#f0c8b8;animation:fx-micro 2.6s ease-in-out infinite}
 #map-inner .node.is-micro{text-indent:0}
 #map-inner .node.is-micro::before{content:none}
 @keyframes fx-micro{50%{box-shadow:0 0 2cqw rgba(200,70,50,.85)}}
