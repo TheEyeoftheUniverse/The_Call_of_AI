@@ -1648,7 +1648,7 @@
     const P = (l, t, w, h) => ({ leftPct: l, topPct: t, widthPct: w, heightPct: h });
     const frameH = 86 * 1499 / 996 * 9 / 16;
     layer(card, 'profile', 'assets/frames/modal_frame_blank.webp', P(7, 10, 86, frameH), { zIndex: 1 });
-    const title = text(card, P(35, 10.3, 30, 3.4), { value: '模组', fontSizePx: 52, align: 'center', color: '#2b1d12', zIndex: 3, canvasWidth: 1152 });
+    const title = text(card, P(35, 11.2, 30, 3.4), { value: '模组', fontSizePx: 44, align: 'center', color: '#2b1d12', zIndex: 3, canvasWidth: 1152 });
     title.classList.add('pv-module-title');
     const closeBtn = canvasButton(card, P(80.5, 9.2, 10, 5.4), { pack: 'profile', label: '关闭模组', zIndex: 4, className: 'pv-shadow' });
     closeBtn.style.backgroundImage = 'url("' + assetUrl('profile', 'assets/frames/btn_close_blank.webp') + '")';
